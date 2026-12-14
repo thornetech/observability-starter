@@ -1,0 +1,31 @@
+# observability-starter — CORE Prometheus configuration (real monitoring mode).
+#
+# Isolation: this tree contains ONLY real-mode discovery and rules.
+# Demonstration discovery, targets, and demo-guarded rules live in a
+# GENERATED per-project config (scripts/gen-demo-config.sh, mounted at
+# /etc/prometheus-demo by compose.demo.yaml). Consequences, verified by
+# tests/run-isolation.sh:
+#   - real mode never loads demo targets or demo alert conditions
+#   - demonstration never loads real host discovery
+#   - concurrent demo projects never share discovery files
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # Self-monitoring.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # REAL MONITORING MODE: your authorized Linux hosts.
+  # Drop file_sd target files into config/prometheus/hosts/*.yml (the shipped
+  # example is named *.yml.example so it is never loaded by accident).
+  - job_name: node
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/hosts/*.yml
+        refresh_interval: 15s

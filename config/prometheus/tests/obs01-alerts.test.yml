@@ -1,0 +1,252 @@
+# promtool unit tests for the alert rules — deterministic, no wall-clock demo
+# waiting. Run via tests/run-unit.sh (or directly:
+#   docker run --rm -v "$PWD:/w" --entrypoint /bin/promtool prom/prometheus:v3.17.0 \
+#     test rules /w/config/prometheus/tests/obs01-alerts.test.yml )
+#
+# Synthetic input series only; identities are fictional (TEST-NET addresses).
+# `for:` durations are honoured against the 1m evaluation interval.
+# exp_labels reflect what promtool reports: rule labels + surviving series
+# labels (no alertstate key); exp_annotations must match the rendered
+# annotation strings exactly (they double as documentation of the templates).
+
+rule_files:
+  - ../rules/obs01-alerts.yml
+  - ../../demo/rules-demo/obs01-demo-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1) Sustained 92% CPU trips the warning rule after its 5m sustain window;
+  #    still pending (not reported) at 4m; critical threshold NOT reached.
+  #    (idle counter +4.8/min per core => rate 0.08 => util 100*(1-0.08)=92)
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{host="h1",cpu="0",mode="idle"}'
+        values: '0+4.8x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HostHighCpuUtilization
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HostHighCpuUtilization
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host: h1
+            exp_annotations:
+              summary: "High CPU utilization on h1"
+              description: "CPU utilization exceeded 85% on h1 for more than 5 minutes (current: 92.0%). Example threshold — tune to your workload baseline."
+      - eval_time: 15m
+        alertname: HostHighCpuUtilizationCritical
+        exp_alerts: []
+
+  # 2) Normal baseline CPU never alerts (false-positive guard).
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{host="h1",cpu="0",mode="idle"}'
+        values: '0+30x40'      # rate 0.5 => util 50%
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HostHighCpuUtilization
+        exp_alerts: []
+
+  # 3) 97% CPU trips BOTH warning and critical (severity layering).
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{host="h2",cpu="0",mode="idle"}'
+        values: '0+1.8x40'     # rate 0.03 => util 97%
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostHighCpuUtilization
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host: h2
+            exp_annotations:
+              summary: "High CPU utilization on h2"
+              description: "CPU utilization exceeded 85% on h2 for more than 5 minutes (current: 97.0%). Example threshold — tune to your workload baseline."
+      - eval_time: 15m
+        alertname: HostHighCpuUtilizationCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              host: h2
+            exp_annotations:
+              summary: "Critically high CPU utilization on h2"
+              description: "CPU utilization exceeded 95% on h2 for more than 2 minutes (current: 97.0%)."
+
+  # 4) Low available memory (<10% of total, sustained 5m) warns.
+  - interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{host="h1"}'
+        values: '8589934592x30'
+      - series: 'node_memory_MemAvailable_bytes{host="h1"}'
+        values: '600000000x30'   # ~7% available
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostLowMemoryAvailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host: h1
+            exp_annotations:
+              summary: "Low available memory on h1"
+              description: "Available memory dropped below 10% of total on h1 for more than 5 minutes (current: 7.0% available)."
+
+  # 5) Filesystem >90% used for 10m warns (labels survive from the series).
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="h1",mountpoint="/data",fstype="ext4",device="/dev/sda2"}'
+        values: '214748364800x30'
+      - series: 'node_filesystem_avail_bytes{host="h1",mountpoint="/data",fstype="ext4",device="/dev/sda2"}'
+        values: '10737418240x30'   # 95% used
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HostFilesystemSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host: h1
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/sda2
+            exp_annotations:
+              summary: "Filesystem nearly full on h1 (/data)"
+              description: "Filesystem usage exceeded 90% on h1 mountpoint /data for more than 10 minutes."
+
+  # 6) Target down for >2m alerts with full series identity.
+  #    node_boot_time_seconds present so FleetTelemetryMissing stays inert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="192.0.2.11:9100",host="h1"}'
+        values: '0x15'
+      - series: 'node_boot_time_seconds{job="node",host="h1"}'
+        values: '1760000000x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CollectorTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: "192.0.2.11:9100"
+              host: h1
+            exp_annotations:
+              summary: "Scrape target unreachable: node/192.0.2.11:9100"
+              description: "Target 192.0.2.11:9100 (job node) has been unreachable for more than 2 minutes. Metrics for it are stale, not zero — dashboards will show gaps."
+
+  # 7) FleetTelemetryMissing: node targets exist but report nothing.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="192.0.2.12:9100",host="h2"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FleetTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+            exp_annotations:
+              summary: "No host telemetry at all despite configured node targets"
+              description: "node targets exist (file_sd) but no node_boot_time_seconds series is being scraped. Likely cause: node_exporter not running / wrong port / firewall. This rule stays inert while no node targets are configured."
+
+  # 8) FleetTelemetryMissing guard: with NO node targets configured, the rule
+  #    stays inert even though no telemetry exists (no false alarm on fresh
+  #    install — the empty-label-set trap, handled deliberately).
+  - interval: 1m
+    input_series:
+      - series: 'up{job="other",instance="x:9100"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FleetTelemetryMissing
+        exp_alerts: []
+
+  # 9) Demo host telemetry missing: demo fleet up, scenario running
+  #    (timeline_complete == 0), demo-node-03 absent.
+  #    absent() carries the selector's host label into the alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="fixture-fleet",instance="fixture-exporter:9100"}'
+        values: '1x10'
+      - series: 'obs01_demo_timeline_complete'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DemoHostTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mode: demo
+              host: demo-node-03
+            exp_annotations:
+              summary: "Demo host demo-node-03 stopped reporting telemetry"
+              description: 'Synthetic scenario: demo-node-03 "went offline" (its fixture files stopped being served) while the fixture exporter stayed up. Demonstration of absence detection — the panel gap, not a fake zero.'
+
+  # 10) Demo guard: collector down (up==0) suppresses the missing-telemetry
+  #     rule and instead raises DemoCollectorDown.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="fixture-fleet",instance="fixture-exporter:9100"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DemoHostTelemetryMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: DemoCollectorDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              mode: demo
+              job: fixture-fleet
+              instance: "fixture-exporter:9100"
+            exp_annotations:
+              summary: "Demo fixture collector unreachable"
+              description: "Synthetic scenario: the fixture exporter itself is down. Demonstration of collector-health alerting (up == 0)."
+
+  # 11) Endgame guard: after the timeline completes the served file is
+  #     retired — node-03 "absent" then, but the
+  #     timeline_complete==1 conjunct keeps the demo rule inert instead of
+  #     manufacturing a false crisis from retirement.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="fixture-fleet",instance="fixture-exporter:9100"}'
+        values: '1x10'
+      - series: 'obs01_demo_timeline_complete'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DemoHostTelemetryMissing
+        exp_alerts: []
+  # 12) Replay stall signal : heartbeat flat while the fixture
+  #     exporter still serves -> DemoReplayStalled fires; a live heartbeat
+  #     does not. Endgame retirement deletes the heartbeat, making the
+  #     fleet_up guard inert (covered by test 11's conjunct logic).
+  - interval: 1m
+    input_series:
+      - series: 'obs01_fixture_fleet_up'
+        values: '1x12'
+      - series: 'obs01_replay_heartbeat_total'
+        values: '0x12'   # flat: replay dead but exporter serving frozen file
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: DemoReplayStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mode: demo
+            exp_annotations:
+              summary: "Demo fixture replay appears stalled"
+              description: "The replay heartbeat has not advanced for 5 minutes while the fixture exporter is still serving (up == 1). A frozen textfile makes rate() read flat counters as ~100% utilization; this rule turns replay death into a first-class signal . After normal timeline retirement the heartbeat is retired too, and the fleet_up guard keeps this rule inert."
+  - interval: 1m
+    input_series:
+      - series: 'obs01_fixture_fleet_up'
+        values: '1x12'
+      - series: 'obs01_replay_heartbeat_total'
+        values: '0+1x12'   # live heartbeat
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: DemoReplayStalled
+        exp_alerts: []

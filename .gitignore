@@ -1,0 +1,29 @@
+# Local environment / secrets (setup.sh generates .env from .env.example)
+.env
+
+# Owner-specific disclosure blocklist (private; never committed or shipped)
+scripts/disclosure-audit.local.json
+
+# Demo-mode generated runtime state (created by scripts/demo-up.sh; never committed)
+fixtures/run/
+fixtures/run-*/
+config/prometheus/hosts-demo/*.yml
+
+# Backup artifacts (scripts/backup.sh output)
+backup/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Editor/OS noise
+*.swp
+.DS_Store
+
+# Large runtime captures (keep repo lean; evidence lives in private assessment docs)
+*.pcap
+# Docker placeholder artifact: the demo overlay nested bind mount creates an
+# empty root-owned mountpoint file at this path inside the host-bind-mounted
+# provisioning directory whenever the demo stack runs. It is not repo content;
+# the real demo provider lives in config/grafana/provisioning-demo/.
+config/grafana/provisioning/dashboards/obs01-demo.yaml

@@ -1,0 +1,15 @@
+# Core dashboard provider (both modes). Loads dashboards/core/*.json into a
+# dedicated folder. The demo-only provider lives in
+# config/grafana/provisioning-demo/ and is mounted ONLY with compose.demo.yaml.
+apiVersion: 1
+
+providers:
+  - name: obs01-core
+    folder: "Observability Starter"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards-source/core
+      foldersFromFilesStructure: false

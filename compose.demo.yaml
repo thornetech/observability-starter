@@ -1,0 +1,56 @@
+# observability-starter — DEMO MODE overlay (synthetic telemetry fleet).
+#
+# Adds a dedicated fixture exporter that serves the pre-generated synthetic
+# timeline (fixtures/timeline/) and a demo-mode Grafana dashboard provider
+# (the "DEMO NOTICE" dashboard is loaded ONLY with this overlay).
+#
+# Usage:
+#   docker compose -f compose.yaml -f compose.demo.yaml -p obs01-demo up -d
+#   (scripts/demo-up.sh wraps this and also starts the paced fixture replay.)
+#
+# Everything here is namespaced `fixture-*` / demo-scoped. scripts/demo-down.sh
+# removes containers, networks, and generated runtime files, and only touches
+# resources whose names provably belong to this project.
+# All demo telemetry is synthetic — see fixtures/README.md. No real host,
+# GPU, or network is monitored or touched by this overlay.
+
+services:
+  fixture-exporter:
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --collector.disable-defaults
+      - --collector.textfile
+      - --collector.textfile.directory=/obs01-fixtures/textfile
+    volumes:
+      # namespaced runtime state: demo-up.sh exports OBS01_RUN_DIR
+      - ${OBS01_RUN_DIR:-./fixtures/run}/textfile:/obs01-fixtures/textfile:ro
+    ports:
+      - "127.0.0.1:${FIXTURE_PORT:-9100}:9100"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9100/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 5s
+    restart: unless-stopped
+
+  grafana:
+    volumes:
+      # Nested single-file mount: the demo dashboard provider is injected into
+      # the (read-only) provisioning tree ONLY when this overlay is used.
+      - ./config/grafana/provisioning-demo/dashboards/obs01-demo.yaml:/etc/grafana/provisioning/dashboards/obs01-demo.yaml:ro
+
+  prometheus:
+    volumes:
+      # Per-project GENERATED demo config: demo discovery
+      # never touches the core tree; concurrent demo projects never share
+      # discovery files; a failed startup leaves nothing for the next run.
+      # default matches the primary project's run dir; scripts/demo-up.sh
+      # always exports OBS01_DEMO_CONFIG for the project it starts.
+      - ${OBS01_DEMO_CONFIG:-./fixtures/run/prometheus-config}:/etc/prometheus-demo:ro
+    command:
+      - --config.file=/etc/prometheus-demo/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROM_RETENTION_TIME:-15d}
+      - --storage.tsdb.retention.size=${PROM_RETENTION_SIZE:-2GB}
+      - --web.listen-address=0.0.0.0:9090

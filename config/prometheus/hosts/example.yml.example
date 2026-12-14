@@ -1,0 +1,21 @@
+# REAL-MONITORING example file_sd target file.
+#
+# This file is intentionally NOT loaded (name does not match hosts/*.yml).
+# To monitor your own authorized Linux hosts:
+#   1. Install node_exporter on each host (bare metal or container — see
+#      docs/optional-integrations/additional-hosts.md).
+#   2. Copy this file to config/prometheus/hosts/<yourfleet>.yml
+#   3. Replace the example targets and set a `host` label per target
+#      (the label schema every dashboard depends on).
+#   4. Apply: file_sd auto-refreshes within 15 s (the Prometheus lifecycle
+#      API is intentionally disabled — no reload endpoint ships)
+#
+# The `host` label is REQUIRED for dashboard host selection. Never point this
+# at systems you are not authorized to monitor.
+
+- targets:
+    - "192.0.2.11:9100"   # TEST-NET-1 documentation address — replace
+    - "192.0.2.12:9100"   # TEST-NET-1 documentation address — replace
+  labels:
+    host: web-01          # fictional example identity — replace with yours
+    env: example

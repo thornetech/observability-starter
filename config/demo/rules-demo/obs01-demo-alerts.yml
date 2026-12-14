@@ -1,0 +1,61 @@
+# observability-starter — DEMO-mode alert rules (synthetic scenario only).
+#
+# Loaded ONLY in demo mode: scripts/gen-demo-config.sh copies this file into
+# the per-project generated config tree; the core real-mode prometheus.yml
+# never references it, so real mode never loads demo alert conditions. As
+# defense in depth every expression is guarded by the demo fixture fleet
+# existing and being scraped: even a misconfigured load selects nothing
+# without demo targets.
+#
+# These rules exist to demonstrate the full alert lifecycle against the
+# deterministic synthetic timeline (fixtures/): NORMAL → DEGRADED → ALERTING
+# → RECOVERING → NORMAL, including a simulated host going offline.
+
+groups:
+  - name: obs01-demo-scenario
+    rules:
+      - alert: DemoHostTelemetryMissing
+        expr: >-
+          absent(node_boot_time_seconds{host="demo-node-03"})
+            and on () (up{job="fixture-fleet"} == 1)
+            and on () (obs01_demo_timeline_complete == 0)
+        for: 2m
+        labels:
+          severity: warning
+          mode: demo
+        annotations:
+          summary: "Demo host demo-node-03 stopped reporting telemetry"
+          description: >-
+            Synthetic scenario: demo-node-03 "went offline" (its fixture files
+            stopped being served) while the fixture exporter stayed up.
+            Demonstration of absence detection — the panel gap, not a fake zero.
+
+      - alert: DemoCollectorDown
+        expr: up{job="fixture-fleet"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          mode: demo
+        annotations:
+          summary: "Demo fixture collector unreachable"
+          description: >-
+            Synthetic scenario: the fixture exporter itself is down.
+            Demonstration of collector-health alerting (up == 0).
+
+      - alert: DemoReplayStalled
+        expr: >-
+          increase(obs01_replay_heartbeat_total[5m]) == 0
+            and on () (obs01_fixture_fleet_up == 1)
+        for: 5m
+        labels:
+          severity: warning
+          mode: demo
+        annotations:
+          summary: "Demo fixture replay appears stalled"
+          description: >-
+            The replay heartbeat has not advanced for 5 minutes while the
+            fixture exporter is still serving (up == 1). A frozen textfile
+            makes rate() read flat counters as ~100% utilization; this rule
+            turns replay death into a first-class signal .
+            After normal timeline retirement the heartbeat is retired too,
+            and the fleet_up guard keeps this rule inert.

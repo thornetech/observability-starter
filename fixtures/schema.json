@@ -1,0 +1,38 @@
+{
+  "$comment": "Metric schema for the synthetic demo fleet. validate-fixtures.py enforces this: metric names, label requirements, counter/gauge classification, and plausible value ranges. All identities are fictional.",
+  "synthetic": true,
+  "metrics": [
+    {"metric": "node_boot_time_seconds", "type": "gauge", "labels": ["host"], "range": [1759000000, 1761000000], "hosts": ["demo-node-01", "demo-node-02", "demo-node-03"]},
+    {"metric": "node_cpu_seconds_total", "type": "counter", "labels": ["host", "cpu", "mode"], "range": [0, 10000000], "modes": ["idle", "user", "system", "iowait"]},
+    {"metric": "node_load1", "type": "gauge", "labels": ["host"], "range": [0, 8]},
+    {"metric": "node_load5", "type": "gauge", "labels": ["host"], "range": [0, 8]},
+    {"metric": "node_load15", "type": "gauge", "labels": ["host"], "range": [0, 8]},
+    {"metric": "node_memory_MemTotal_bytes", "type": "gauge", "labels": ["host"], "range": [1024, 274877906944]},
+    {"metric": "node_memory_MemAvailable_bytes", "type": "gauge", "labels": ["host"], "range": [0, 274877906944]},
+    {"metric": "node_memory_SwapTotal_bytes", "type": "gauge", "labels": ["host"], "range": [0, 68719476736]},
+    {"metric": "node_memory_SwapFree_bytes", "type": "gauge", "labels": ["host"], "range": [0, 68719476736]},
+    {"metric": "node_filesystem_size_bytes", "type": "gauge", "labels": ["host", "mountpoint", "fstype", "device"], "range": [1024, 4398046511104]},
+    {"metric": "node_filesystem_avail_bytes", "type": "gauge", "labels": ["host", "mountpoint", "fstype", "device"], "range": [0, 4398046511104]},
+    {"metric": "node_disk_read_bytes_total", "type": "counter", "labels": ["host", "device"], "range": [0, 1000000000000000.0]},
+    {"metric": "node_disk_written_bytes_total", "type": "counter", "labels": ["host", "device"], "range": [0, 1000000000000000.0]},
+    {"metric": "node_disk_io_time_seconds_total", "type": "counter", "labels": ["host", "device"], "range": [0, 1000000000.0]},
+    {"metric": "node_network_receive_bytes_total", "type": "counter", "labels": ["host", "device"], "range": [0, 1000000000000000.0]},
+    {"metric": "node_network_transmit_bytes_total", "type": "counter", "labels": ["host", "device"], "range": [0, 1000000000000000.0]},
+    {"metric": "DCGM_FI_DEV_GPU_UTIL", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 100], "hosts": ["demo-gpu-01"]},
+    {"metric": "DCGM_FI_DEV_FB_USED", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 25769803776], "hosts": ["demo-gpu-01"]},
+    {"metric": "DCGM_FI_DEV_FB_FREE", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 25769803776], "hosts": ["demo-gpu-01"]},
+    {"metric": "DCGM_FI_DEV_GPU_TEMP", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 120], "hosts": ["demo-gpu-01"]},
+    {"metric": "DCGM_FI_DEV_POWER_USAGE", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 600], "hosts": ["demo-gpu-01"]},
+    {"metric": "DCGM_FI_DEV_FAN_SPEED", "type": "gauge", "labels": ["host", "gpu", "model"], "range": [0, 100], "hosts": ["demo-gpu-01"]},
+    {"metric": "obs01_fixture_fleet_up", "type": "gauge", "labels": [], "range": [0, 1]},
+    {"metric": "obs01_fixture_expected_hosts", "type": "gauge", "labels": [], "range": [0, 16]},
+    {"metric": "obs01_demo_scenario_phase", "type": "gauge", "labels": [], "range": [0, 4]},
+    {"metric": "obs01_demo_timeline_complete", "type": "gauge", "labels": [], "range": [0, 1]}
+  ],
+  "rules": {
+    "counters_must_be_monotonic": true,
+    "available_must_not_exceed_total": [["node_memory_MemAvailable_bytes", "node_memory_MemTotal_bytes"], ["node_memory_SwapFree_bytes", "node_memory_SwapTotal_bytes"], ["node_filesystem_avail_bytes", "node_filesystem_size_bytes"]],
+    "fb_used_plus_free_equals_total": {"metric_used": "DCGM_FI_DEV_FB_USED", "metric_free": "DCGM_FI_DEV_FB_FREE", "total": 25769803776},
+    "cpu_mode_shares_sum_to_one": {"metric": "node_cpu_seconds_total", "per": ["host", "cpu"]}
+  }
+}

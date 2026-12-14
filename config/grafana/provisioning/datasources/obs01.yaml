@@ -1,0 +1,13 @@
+# Provisioned Prometheus datasource. Fixed uid `obs01-prom` is referenced by
+# every shipped dashboard — do not rename it without editing the dashboards.
+apiVersion: 1
+
+datasources:
+  - name: obs01-prometheus
+    uid: obs01-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: "15s"   # match Prometheus scrape_interval for honest panels

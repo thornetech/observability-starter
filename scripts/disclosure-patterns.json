@@ -1,0 +1,11 @@
+{
+  "$comment": "Generic disclosure-audit patterns (committed, in ONE place so validators and the audit tooling cannot drift). Owner-specific personal, organizational, account and infrastructure identifiers live ONLY in scripts/disclosure-audit.local.json (gitignored; malformed or empty = fail loudly) and are NEVER shipped in the release archive. This pattern file is the audit's single documented self-exclusion: it DEFINES what is checked rather than hiding content, and every change to it is visible in git diffs. RFC 5737 documentation addresses (192.0.2.x, 198.51.100.x, 203.0.113.x) are allowed by the audit tooling.",
+  "patterns": [
+    "/home/[a-z]",
+    "\\b10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b",
+    "\\b192\\.168\\.\\d{1,3}\\.\\d{1,3}\\b",
+    "\\b100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3}\\b",
+    "gpu-[0-9a-f]{8}-",
+    "-----BEGIN [A-Z ]*PRIVATE KEY"
+  ]
+}
