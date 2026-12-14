@@ -1,5 +1,8 @@
 # observability-starter
 
+
+[![ci](https://github.com/thornetech/observability-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/thornetech/observability-starter/actions/workflows/ci.yml)
+
 A self-hosted monitoring starter kit you can run, verify, and extend:
 **Prometheus + Grafana + node_exporter**, provisioned dashboards and example
 alert rules, plus a **deterministic synthetic demo mode** so anyone can

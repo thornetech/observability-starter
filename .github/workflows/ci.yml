@@ -38,9 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
       - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (node24)
         with:
           python-version: "3.12"
       - name: Quality gate (config, rules+tests, dashboards, fixtures, disclosure, links)
@@ -66,7 +66,7 @@ jobs:
       OBS01_RESTORE_PROM_PORT: "13091"
       OBS01_RESTORE_GRAFANA_PORT: "14001"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
       - name: Generate local .env (random admin password, mode 600)
         run: bash scripts/setup.sh
       - name: Demo stack up (isolated project + loopback ports, synthetic fixtures)
@@ -78,6 +78,9 @@ jobs:
       - name: Discovery/mode isolation (simultaneous projects, failed-startup contamination)
         run: bash tests/run-isolation.sh
       - name: Teardown + leftover assertion
+        # Runs even if a prior test step failed; the job conclusion still
+        # reflects that failure (an always() step does not mask it).
+        if: always()
         run: |
           bash scripts/demo-down.sh --volumes
           LEFT_V="$(docker volume ls -q | grep -c '^obs01-ci' || true)"
