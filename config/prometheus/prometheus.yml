@@ -8,9 +8,19 @@
 #   - real mode never loads demo targets or demo alert conditions
 #   - demonstration never loads real host discovery
 #   - concurrent demo projects never share discovery files
+#
+# Alertmanager wiring: alerts are forwarded to the stack's alertmanager
+# service. The shipped Alertmanager config uses the built-in `null` receiver —
+# routing/grouping/inhibition run locally, ZERO external delivery is
+# configured (docs/decisions/003-alerting-scope.md, Amendment 2026-12-17).
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 rule_files:
   - /etc/prometheus/rules/*.yml
@@ -21,6 +31,11 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
+  # Alertmanager self-monitoring (up + AM's own /metrics).
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
   # REAL MONITORING MODE: your authorized Linux hosts.
   # Drop file_sd target files into config/prometheus/hosts/*.yml (the shipped
   # example is named *.yml.example so it is never loaded by accident).
@@ -29,3 +44,29 @@ scrape_configs:
       - files:
           - /etc/prometheus/hosts/*.yml
         refresh_interval: 15s
+
+  # Blackbox HTTP(S) probing of YOUR declared endpoints.
+  # Targets come from config/prometheus/targets/*.yml (file_sd). The shipped
+  # example (http.yml.example) is inert, so a fresh clone probes nothing and
+  # the ServiceEndpointDown / latency / TLS rules stay absent-guarded inert.
+  # Demo mode generates its own blackbox target file pointing at the
+  # container-network-only synthetic probe target (see gen-demo-config.sh).
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/*.yml
+        refresh_interval: 15s
+    relabel_configs:
+      # Standard blackbox relabeling: the declared URL becomes the probe
+      # parameter AND the `instance` identity; the scrape itself goes to the
+      # exporter. Alerts/dashboards therefore speak about the probed
+      # endpoint, not about blackbox-exporter.
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

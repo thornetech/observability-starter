@@ -39,6 +39,10 @@ curl -s 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up'
 # link 6: datasource + dashboards provisioned?
 curl -s -u admin:$PW http://127.0.0.1:3000/api/datasources
 curl -s -u admin:$PW 'http://127.0.0.1:3000/api/search?type=dash-db'
+# stack components (loopback ports)
+curl -s http://127.0.0.1:9093/-/healthy   # Alertmanager
+curl -s http://127.0.0.1:9115/-/healthy   # Blackbox Exporter
+curl -s 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=probe_success'
 ```
 
 ## Symptom → likely cause → check
@@ -70,6 +74,45 @@ curl -s -u admin:$PW 'http://127.0.0.1:3000/api/search?type=dash-db'
 - Remember: when a target vanishes, Prometheus marks its series **stale** —
   panels gap; they do not show zeros. A flat line at zero usually means the
   series exists but the underlying counter stopped moving.
+
+### Probe failure vs collector failure (ServiceEndpointDown vs CollectorTargetDown)
+- `ServiceEndpointDown` (`probe_success == 0`): the Blackbox probe RAN and
+  the declared endpoint failed it. Check the endpoint itself (process,
+  dependency, TLS handshake, firewall between the exporter container and
+  the target). `docs/alert-runbooks.md#serviceendpointdown`.
+- `CollectorTargetDown` (`up == 0` on the blackbox-http job): the
+  EXPORTER is unreachable — the probe never ran; `probe_success` series go
+  absent (gaps), not zero. Check the exporter container/port.
+- The two are deliberately disjoint: a failed probe is not a down
+  exporter and vice versa (unit-proven in
+  `config/prometheus/tests/obs01-service-alerts.test.yml`).
+- No targets declared → no probe series → every service rule stays inert
+  (absence is never a probe result).
+
+### Backup alerts fired (or "why is nothing backup-related firing?")
+- The four backup facts are separate signals — read them separately:
+  exit code (`BackupJobFailed`), destination availability
+  (`BackupDestinationUnavailable`), success age (`BackupStale`),
+  VERIFIED-restore age (`BackupRestoreVerificationStale`). A job can be
+  exit-0 with a stale verified restore — that is a real finding, not a
+  false positive. Runbooks: `docs/alert-runbooks.md` (backup sections).
+- Nothing firing at all usually means telemetry was never emitted:
+  `scripts/backup.sh`/`restore.sh` only write `obs01_backup_*` metrics with
+  `--metrics-dir=<node_exporter textfile dir>`. Zero-vs-absent is
+  deliberate: an unconfigured installation is inert, never alerted.
+- `BackupTelemetryMissing` fires ONLY for a DECLARED job
+  (`obs01_backup_job_expected == 1`) that went silent.
+
+### A warning never arrived although the condition is true
+- Check inhibition: Alertmanager suppresses a warning-tier alert's
+  DELIVERY while its paired critical tier is active for the same entity
+  (`alert_group` + host/mountpoint/instance). Inspect with:
+  `docker run --rm --network host --entrypoint /bin/amtool prom/alertmanager:v0.35.1 alert query --alertmanager.url=http://127.0.0.1:9093 --inhibited`
+  or the Service & Backup Health dashboard's "alerts by state" panel
+  (`suppressed` = silenced OR inhibited).
+- Also check the receiver: the shipped config is `null` — alerts are
+  evaluated and visible in Prometheus/Alertmanager but DELIVERED nowhere
+  by design (`docs/decisions/003-alerting-scope.md`).
 
 ### Incorrect metric names
 - Demo/real label contract: host-level metrics need a `host` label (real
@@ -139,9 +182,10 @@ curl -s -u admin:$PW 'http://127.0.0.1:3000/api/search?type=dash-db'
 Re-run the suites — they encode the known-good behavior:
 
 ```bash
-scripts/check                    # unit-level gate (~2 s)
+scripts/check                    # unit-level gate (~5 s)
 bash tests/run-integration.sh    # full data path against the running demo
 bash tests/run-negative.sh       # proves the validators catch defects
+bash tests/run-scenarios.sh      # the 6-scenario failure/recovery catalog (~20-25 min)
 ```
 
 If a test fails, the failure output names the link in the data path that

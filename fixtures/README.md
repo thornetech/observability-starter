@@ -11,7 +11,8 @@ Never present these numbers as real.
 
 ```
 fixtures/timeline/cycle-NNN/obs01-fleet.prom   (pre-generated, committed)
-        │  scripts/demo-replay.sh copies one cycle per interval
+        │  scripts/demo-replay.sh serves one cycle per interval
+        │  (backup-age rebase applied at serve time — see below)
         ▼
 fixtures/run/textfile/                          (generated, gitignored)
         │  bind-mounted read-only into the fixture-exporter container
@@ -45,9 +46,45 @@ with the manifest so the two cannot drift): CPU warning pending ~54 →
 **firing ~74** → resolves ~87; CPU critical pending ~68 → **firing ~76** →
 resolves ~82; low memory pending ~48 → **firing ~68** → resolves ~78; demo
 telemetry missing pending ~56 → **firing ~64** → resolves ~72; disk space
-pending ~45 → **firing ~85** → resolves ~90. For deterministic verification
-of these transitions without wall-clock waiting use `promtool test rules`
-(see `tests/run-unit.sh`); the live demo is for observing the full lifecycle.
+pending ~45 → **firing ~85** → resolves ~90; backup restore-verification
+staleness pending ~1 → **firing ~41** → resolves ~64; filesystem capacity
+projection on demo-node-01 `/data` (sustained drain above the 70% usage
+guard) pending ~25 → **firing ~65** → resolves ~90 (the cleanup cycle drops
+usage to exactly 70%, which clears the guard). For deterministic
+verification of these transitions without wall-clock waiting use `promtool
+test rules` (see `tests/run-unit.sh`); the live demo is for observing the
+full lifecycle.
+
+## Backup-pipeline story (synthetic)
+
+Every cycle also serves telemetry for a fictional backup job
+(`backup_job="demo-backup"`) that demonstrates the four SEPARATE facts the
+backup rules evaluate (docs/alert-runbooks.md#backuprestoreverificationstale):
+
+- **Process health is constant**: `obs01_backup_last_exit_code` = 0,
+  `obs01_backup_destination_available` = 1, and
+  `obs01_backup_last_success_timestamp_seconds` stays 5 minutes old (fresh)
+  in every cycle. The job itself never fails in the demo.
+- **Verified-restore freshness is the story**: the last VERIFIED restore
+  test is 8 days old for cycles 0–63, so
+  `BackupRestoreVerificationStale` goes pending ~1 and **fires ~41** —
+  while the backup process is perfectly healthy. At cycle 64 a synthetic
+  restore test "lands": the timestamp becomes fresh and the alert resolves
+  (~64). Execution success is not verified recoverability.
+- **Declared-job registry**: `obs01_backup_job_expected` = 1 every cycle;
+  because the success clock stays fresh, `BackupTelemetryMissing` stays
+  suppressed — the registry only raises an alert when a declared job goes
+  silent.
+
+**Serve-time age rebase (why baked timestamps still work):** the committed
+files are byte-deterministic, so timestamps cannot be "now"-relative — they
+are baked against a fixed anchor epoch (`backup_story.ts_anchor_epoch` =
+1760000000 in `manifest.json`). At serve time `scripts/demo-replay.sh`
+re-expresses each timestamp's AGE (`anchor − baked`) against the wall clock
+(`served = now − age`), so the age-based rules tell the same story no
+matter when the demo is replayed. The transform touches only the two
+`*_timestamp_seconds` exposition lines; every other byte passes through
+unchanged, and the committed tree stays schema-valid and deterministic.
 
 ## Metric schema and validation
 
@@ -57,6 +94,12 @@ parseability, labels, **counter monotonicity**, ranges, cross-field rules
 (available ≤ total, FB used+free = total, CPU mode shares summing to one core
 per step), the node-03 absence window, manifest consistency, a disclosure
 scan, and (with `--determinism`) byte-identical regeneration.
+
+The backup metrics (`obs01_backup_*`, label `backup_job`) are schema-validated
+like every other series; their ranges accept the baked anchor-relative
+epochs, and the node-03 absence-window check is unaffected (the backup job
+is served in every cycle, including the offline window — a backup pipeline
+does not depend on the edge host being up).
 
 ## Regenerating
 

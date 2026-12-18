@@ -24,7 +24,7 @@ fi
 mkdir -p fixtures/run/textfile config/prometheus/hosts-demo
 
 echo "[setup] port check (default .env values):"
-for p in 3000 9090 9100; do
+for p in 3000 9090 9100 9093 9115; do
   if ss -tln "sport = :$p" 2>/dev/null | grep -q LISTEN; then
     echo "  port $p: BUSY — change it in .env before starting the stack"
   else

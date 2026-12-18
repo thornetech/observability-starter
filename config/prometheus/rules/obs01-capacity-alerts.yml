@@ -1,0 +1,77 @@
+# observability-starter — capacity-planning alert rules (real-mode generic).
+#
+# Filesystem severity escalation + trend projection. Loaded in BOTH modes
+# (scripts/gen-demo-config.sh copies rules/*.yml into the generated demo
+# tree); expressions are guarded so they stay inert without matching series.
+#
+# Inhibition: HostFilesystemSpaceCritical carries `alert_group: filesystem`
+# (as does HostFilesystemSpaceLow) so the Alertmanager inhibit rule
+# "critical suppresses warning within the same alert_group for the same
+# host/mountpoint/instance" applies (config/alertmanager/alertmanager.yml).
+#
+# Design notes:
+#   - Warning/critical split mirrors HostFilesystemSpaceLow (>90%): the
+#     critical tier (>95%) pages; the warning tier informs.
+#   - HostFilesystemPredictedExhaustion is a TREND rule, not a level rule:
+#     predict_linear over the 6h lookback projects available bytes 7 days
+#     out. It fires only when (a) the projection is negative, (b) current
+#     usage already exceeds 70% (a nearly-full disk growing slowly matters
+#     more than a nearly-empty one growing quickly), and (c) at least 12
+#     samples exist in the window (a sparse series produces a meaningless
+#     slope — ~3 minutes at the default 15s scrape interval; adjust the
+#     floor to your scrape_interval).
+#   - Observation-window honesty: the 6h lookback means the projection
+#     reflects the LAST 6 HOURS of trend. On stacks younger than 6h, after
+#     exporter restarts, or with long scrape_interval values, the window
+#     holds fewer samples; the 12-sample guard keeps the rule inert rather
+#     than projecting from noise, but projections from short windows are
+#     inherently less reliable. Tune [6h] and the sample floor to your
+#     retention and scrape cadence before relying on this rule.
+
+groups:
+  - name: obs01-capacity
+    rules:
+      - alert: HostFilesystemSpaceCritical
+        expr: >-
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 > 95
+        for: 5m
+        labels:
+          severity: critical
+          alert_group: filesystem
+        annotations:
+          summary: "Filesystem critically full on {{ $labels.host }} ({{ $labels.mountpoint }})"
+          description: >-
+            Filesystem usage exceeded 95% on {{ $labels.host }} mountpoint
+            {{ $labels.mountpoint }} for more than 5 minutes. The warning tier
+            (>90%, HostFilesystemSpaceLow) is inhibited for this
+            host/mountpoint while this critical alert is active.
+          runbook: docs/alert-runbooks.md#hostfilesystemspacecritical
+
+      - alert: HostFilesystemPredictedExhaustion
+        expr: >-
+          (
+            predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 7 * 86400) < 0
+          )
+          and
+          (
+            (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+               / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}) * 100 > 70
+          )
+          and
+          (
+            count_over_time(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h]) >= 12
+          )
+        for: 10m
+        labels:
+          severity: warning
+          alert_group: filesystem
+        annotations:
+          summary: "Filesystem on {{ $labels.host }} ({{ $labels.mountpoint }}) projected to exhaust within 7 days"
+          description: >-
+            Linear projection of available filesystem space over the last 6h
+            reaches zero within 7 days on {{ $labels.host }}
+            {{ $labels.mountpoint }} (current usage above 70%, sustained
+            10 minutes). This is a capacity-planning signal, not an outage:
+            see the runbook for the diagnostic time-to-exhaustion query.
+          runbook: docs/alert-runbooks.md#hostfilesystempredictedexhaustion

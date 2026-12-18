@@ -1,0 +1,1162 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Blackbox probe availability/latency/TLS runway, backup process-vs-verified-recoverability divergence, and Alertmanager local mechanics (zero external delivery).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": [],
+      "title": "Service probes (Blackbox Exporter)",
+      "type": "row"
+    },
+    {
+      "description": "Probed endpoints whose latest probe failed (probe_success == 0). A probe failure is NOT a scrape failure: if blackbox-exporter itself is down, up == 0 and CollectorTargetDown fires instead (see Monitoring Health).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#F2495C",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "count(probe_success{job=\"blackbox-http\"} == 0) or on() vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Endpoints failing probe",
+      "type": "stat"
+    },
+    {
+      "description": "Scrape targets reachable for the blackbox-http job (the exporter itself). Zero renders red: no probing is happening.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "sum(up{job=\"blackbox-http\"})",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Exporter scrape health",
+      "type": "stat"
+    },
+    {
+      "description": "Declared probe targets currently reporting. Inert with no targets configured — real mode ships an example target file that is intentionally not loaded.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "count(probe_success{job=\"blackbox-http\"}) or on() vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Probed endpoints",
+      "type": "stat"
+    },
+    {
+      "description": "Probed https:// targets producing certificate metrics. Plain-http targets never produce them — the TLS panel below stays No data for them by construction (absence, not health).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794F4",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "count(probe_ssl_earliest_cert_expiry{job=\"blackbox-http\"}) or on() vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Targets with TLS metrics",
+      "type": "stat"
+    },
+    {
+      "description": "Latest probe result per declared target: 1 = endpoint answered within the module contract, 0 = failed. Gaps = target not declared or not scraped.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "probe_success{job=\"blackbox-http\"}",
+          "instant": false,
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Probe success by target",
+      "type": "timeseries"
+    },
+    {
+      "description": "Full probe round-trip (DNS+connect+TLS+first byte) per target. Warning line at 2 s — the ServiceHighLatency rule threshold; tune to your endpoint's latency contract.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#FA6436",
+                "value": 2.0
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "probe_duration_seconds{job=\"blackbox-http\"}",
+          "instant": false,
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Probe latency by target",
+      "type": "timeseries"
+    },
+    {
+      "description": "Earliest-expiring certificate per https target, in days. Critical <7d, warning <14d — matching the TlsCertificateExpiring* rules. Plain-http targets: No data by construction.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#FA6436",
+                "value": 7.0
+              },
+              {
+                "color": "#73BF69",
+                "value": 14.0
+              }
+            ]
+          },
+          "unit": "d"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "(probe_ssl_earliest_cert_expiry{job=\"blackbox-http\"} - time()) / 86400",
+          "instant": false,
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "TLS certificate days remaining",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "id": 9,
+      "panels": [],
+      "title": "Backup & restore health (process vs VERIFIED recoverability)",
+      "type": "row"
+    },
+    {
+      "description": "Last process exit code per declared backup job (emitted by scripts/backup.sh --metrics-dir). 0 = clean exit; non-zero = process failure (BackupJobFailed). No data = job never declared/emitted — absence is never treated as failure. Scrape-label noise (instance/job/obs01_mode/__name__) is omitted by the organize transform so the table shows job + exit code only.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 22
+      },
+      "id": 10,
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "alertname"
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "obs01_backup_last_exit_code",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Backup job status",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "obs01_mode": true
+            },
+            "indexByName": {},
+            "renameByName": {
+              "Value": "exit code",
+              "backup_job": "backup job"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "description": "Age of the last SUCCESSFUL backup per job. The clock only advances on success — a failing run lets this grow. BackupStale warns above 36h (daily-or-better cadence assumed; tune per your schedule).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#FA6436",
+                "value": 129600.0
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 22
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "time() - obs01_backup_last_success_timestamp_seconds",
+          "instant": false,
+          "legendFormat": "{{backup_job}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Last success age by job",
+      "type": "timeseries"
+    },
+    {
+      "description": "Age of the last VERIFIED restore test per job (stamped by scripts/restore.sh --metrics-dir). This panel intentionally diverges from the success-age panel: execution success is not verified recoverability (BackupRestoreVerificationStale above 7d).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#FA6436",
+                "value": 604800.0
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 22
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "time() - obs01_backup_last_verified_restore_timestamp_seconds",
+          "instant": false,
+          "legendFormat": "{{backup_job}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Verified restore age by job",
+      "type": "timeseries"
+    },
+    {
+      "description": "Backup destinations currently reported unreachable/unwritable (BackupDestinationUnavailable).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#F2495C",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 30
+      },
+      "id": 13,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "count(obs01_backup_destination_available == 0) or on() vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Destinations unavailable",
+      "type": "stat"
+    },
+    {
+      "description": "Jobs declared in the registry (obs01_backup_job_expected, emitted by backup.sh runs). Zero = nothing declared: every backup rule stays inert by design.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794F4",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 30
+      },
+      "id": 14,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "count(obs01_backup_job_expected == 1) or on() vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Declared backup jobs",
+      "type": "stat"
+    },
+    {
+      "description": "**No data is a real state here.** Backup telemetry is emitted only when `scripts/backup.sh` / `scripts/restore.sh` run with `--metrics-dir=<node_exporter textfile dir>`. An installation that never ran them emits nothing and every backup panel shows *No data* — absence is never rendered as healthy, and never alerted as failure. A DECLARED job that goes silent is the deliberate exception: `BackupTelemetryMissing` fires for it.",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 30
+      },
+      "id": 15,
+      "options": {
+        "code": {
+          "language": "markdown",
+          "showLineNumbers": false,
+          "useDynamicEditor": false
+        },
+        "content": "**No data is a real state here.** Backup telemetry is emitted only when `scripts/backup.sh` / `scripts/restore.sh` run with `--metrics-dir=<node_exporter textfile dir>`. An installation that never ran them emits nothing and every backup panel shows *No data* — absence is never rendered as healthy, and never alerted as failure. A DECLARED job that goes silent is the deliberate exception: `BackupTelemetryMissing` fires for it.",
+        "mode": "markdown"
+      },
+      "title": "Zero-vs-absent",
+      "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 16,
+      "panels": [],
+      "title": "Alertmanager (routing, grouping, inhibition — zero external delivery)",
+      "type": "row"
+    },
+    {
+      "description": "Alertmanager scrape health. Zero renders red: alert routing/grouping/inhibition are not being evaluated.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 37
+      },
+      "id": 17,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "sum(up{job=\"alertmanager\"})",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Alertmanager up",
+      "type": "stat"
+    },
+    {
+      "description": "Last config reload succeeded (1) or failed (0). The shipped config's only receiver is `null` — validated by scripts/check with the pinned image.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 37
+      },
+      "id": 18,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "alertmanager_config_last_reload_successful{job=\"alertmanager\"}",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Config reload OK",
+      "type": "stat"
+    },
+    {
+      "description": "Inhibition rules loaded (the shipped config defines 2). Zero = config lost or reloaded empty — warning colour.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#FA6436",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 37
+      },
+      "id": 19,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "alertmanager_inhibition_rules{job=\"alertmanager\"}",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Inhibition rules",
+      "type": "stat"
+    },
+    {
+      "description": "Sum of every integration's notification counter. With the shipped null-receiver config this MUST stay 0 — non-zero means an external delivery destination was configured outside review (safety invariant; docs/decisions/003-alerting-scope.md).",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              },
+              {
+                "color": "#F2495C",
+                "value": 1.0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 37
+      },
+      "id": 20,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "sum(alertmanager_notifications_total{job=\"alertmanager\"})",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "External notifications sent",
+      "type": "stat"
+    },
+    {
+      "description": "alertmanager_alerts by state: active = firing and routed; suppressed = silenced OR inhibited (delivery held back — local noise reduction, visible even with a null receiver); unprocessed = awaiting the initial group_wait. This is the dashboard view of active-vs-inhibited without querying the AM API.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "id": 21,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "alertmanager_alerts{job=\"alertmanager\"}",
+          "instant": false,
+          "legendFormat": "{{state}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Alertmanager alerts by state",
+      "type": "timeseries"
+    },
+    {
+      "description": "### Service & Backup Health\n\n- **Service probes**: Blackbox Exporter results for declared targets (real mode: `config/prometheus/targets/*.yml`; demo mode: the container-network-only synthetic target).\n- **Backup & restore**: the four separate facts — process exit, last success, last VERIFIED restore, destination availability. Divergence between them is the point.\n- **Alertmanager**: local mechanics only (routing/grouping/repeat/inhibition); zero external delivery ships by default.\n- *No data* means the corresponding telemetry was never emitted (zero-vs-absent) — not that everything is fine.\n- Runbooks: `docs/alert-runbooks.md`; design record: `docs/decisions/003-alerting-scope.md`.",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "id": 22,
+      "options": {
+        "code": {
+          "language": "markdown",
+          "showLineNumbers": false,
+          "useDynamicEditor": false
+        },
+        "content": "### Service & Backup Health\n\n- **Service probes**: Blackbox Exporter results for declared targets (real mode: `config/prometheus/targets/*.yml`; demo mode: the container-network-only synthetic target).\n- **Backup & restore**: the four separate facts — process exit, last success, last VERIFIED restore, destination availability. Divergence between them is the point.\n- **Alertmanager**: local mechanics only (routing/grouping/repeat/inhibition); zero external delivery ships by default.\n- *No data* means the corresponding telemetry was never emitted (zero-vs-absent) — not that everything is fine.\n- Runbooks: `docs/alert-runbooks.md`; design record: `docs/decisions/003-alerting-scope.md`.",
+        "mode": "markdown"
+      },
+      "title": "About this dashboard",
+      "type": "text"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "obs01",
+    "service",
+    "backup",
+    "blackbox",
+    "alertmanager"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "Service & Backup Health",
+  "uid": "obs01-svcbackup",
+  "version": 1,
+  "weekStart": ""
+}

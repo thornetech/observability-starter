@@ -1,0 +1,84 @@
+# observability-starter — service-probe (Blackbox) alert rules.
+#
+# Loaded in BOTH modes: scripts/gen-demo-config.sh copies rules/*.yml into
+# the generated demo tree. Real mode probes targets YOU declare in
+# config/prometheus/targets/*.yml (the shipped example is inert); demo mode
+# probes the container-network-only synthetic probe target. With no targets
+# configured, no probe series exist and every rule here stays inert —
+# absence is never treated as a probe result.
+#
+# Semantics distinction (deliberate):
+#   - probe_success == 0  → the PROBE ran and the endpoint failed
+#                           (ServiceEndpointDown below).
+#   - up == 0             → the SCRAPE TARGET (blackbox-exporter itself) is
+#                           unreachable (CollectorTargetDown in
+#                           obs01-alerts.yml covers that). A failed probe is
+#                           NOT a down exporter, and vice versa.
+#
+# TLS: probe_ssl_earliest_cert_expiry exists only for https:// targets with
+# a verifiable chain; plain-http targets never produce it, so the two TLS
+# rules stay inert there by construction.
+
+groups:
+  - name: obs01-service-probes
+    rules:
+      - alert: ServiceEndpointDown
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Probed endpoint is down: {{ $labels.instance }}"
+          description: >-
+            Blackbox probe of {{ $labels.instance }} (job {{ $labels.job }})
+            has failed (probe_success == 0) for more than 2 minutes. This is a
+            PROBE failure, not a scrape-target failure: the blackbox exporter
+            itself is reachable (otherwise up == 0 and CollectorTargetDown
+            would fire instead).
+          runbook: docs/alert-runbooks.md#serviceendpointdown
+
+      - alert: ServiceHighLatency
+        expr: probe_duration_seconds > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Probed endpoint is slow: {{ $labels.instance }}"
+          description: >-
+            Blackbox probe of {{ $labels.instance }} (job {{ $labels.job }})
+            has taken more than 2 s (current: {{ $value | printf "%.2f" }} s)
+            for more than 5 minutes. Example threshold — tune to your
+            endpoint's latency contract.
+          runbook: docs/alert-runbooks.md#servicehighlatency
+
+      - alert: TlsCertificateExpiringSoon
+        expr: >-
+          (probe_ssl_earliest_cert_expiry - time()) < 14 * 86400
+          and (probe_ssl_earliest_cert_expiry - time()) > 0
+        for: 10m
+        labels:
+          severity: warning
+          alert_group: tls-cert
+        annotations:
+          summary: "TLS certificate for {{ $labels.instance }} expires in under 14 days"
+          description: >-
+            The earliest-expiring certificate served by {{ $labels.instance }}
+            has under 14 days of validity left (currently about
+            {{ $value | printf "%.0f" }} seconds). Renew before expiry; the
+            critical tier (< 7 days) takes over and inhibits this warning.
+          runbook: docs/alert-runbooks.md#tlscertificateexpiringsoon
+
+      - alert: TlsCertificateExpiringCritical
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 7 * 86400
+        for: 5m
+        labels:
+          severity: critical
+          alert_group: tls-cert
+        annotations:
+          summary: "TLS certificate for {{ $labels.instance }} expires in under 7 days"
+          description: >-
+            The earliest-expiring certificate served by {{ $labels.instance }}
+            expires in under 7 days (or has already expired). This critical
+            alert inhibits the warning tier (TlsCertificateExpiringSoon) for
+            the same target via the alert_group=tls-cert inhibit rule.
+          runbook: docs/alert-runbooks.md#tlscertificateexpiringcritical

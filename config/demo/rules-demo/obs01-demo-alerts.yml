@@ -29,6 +29,7 @@ groups:
             Synthetic scenario: demo-node-03 "went offline" (its fixture files
             stopped being served) while the fixture exporter stayed up.
             Demonstration of absence detection — the panel gap, not a fake zero.
+          runbook: docs/alert-runbooks.md#demohosttelemetrymissing
 
       - alert: DemoCollectorDown
         expr: up{job="fixture-fleet"} == 0
@@ -41,6 +42,7 @@ groups:
           description: >-
             Synthetic scenario: the fixture exporter itself is down.
             Demonstration of collector-health alerting (up == 0).
+          runbook: docs/alert-runbooks.md#democollectordown
 
       - alert: DemoReplayStalled
         expr: >-
@@ -59,3 +61,4 @@ groups:
             turns replay death into a first-class signal .
             After normal timeline retirement the heartbeat is retired too,
             and the fleet_up guard keeps this rule inert.
+          runbook: docs/alert-runbooks.md#demoreplaystalled

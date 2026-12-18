@@ -1,0 +1,94 @@
+# observability-starter — Alertmanager configuration (core stack, both modes).
+#
+# SAFETY INVARIANT: the only receiver defined below is the built-in `null`
+# receiver. This repository configures ZERO external notification
+# destinations — no SMTP, no chat, no webhook, nothing phones home. Alertmanager
+# is included in the core stack strictly for its local mechanics: routing,
+# grouping, repeat-interval anti-flap, and inhibition. See
+# docs/decisions/003-alerting-scope.md (Amendment 2026-12-17).
+#
+# Operators who WANT delivery add a receiver under `receivers:` and point a
+# route at it. Commented examples (SMTP / Slack / ntfy) live in
+# docs/configuration.md — they are intentionally NOT active config here.
+#
+# Validated in scripts/check with the pinned image:
+#   amtool check-config            (schema + receiver references)
+#   amtool config routes test      (routing tree for sample alert labels)
+
+global:
+  # How long an alert must stop firing before Alertmanager considers it
+  # resolved. 5m tolerates a couple of missed scrapes without flap.
+  resolve_timeout: 5m
+
+route:
+  # Root receiver: null = accept, group, evaluate inhibition, deliver nowhere.
+  receiver: "null"
+  # Grouping keys required by the project alerting design:
+  #   alertname — one group per rule
+  #   host      — one group per affected host (host-bearing rules)
+  #   service   — one group per declared service (probe/target-file labels);
+  #               rules without a `service` label group under the empty value.
+  group_by: ['alertname', 'host', 'service']
+  # Anti-flap / anti-spam tuning (meaningful once a real receiver exists):
+  #   group_wait    — initial pause to let related alerts coalesce into one
+  #                  notification before anything is sent.
+  #   group_interval — minimum gap between follow-up notifications for a
+  #                  changing group.
+  #   repeat_interval — re-notification cadence for a group that stays
+  #                  active; long enough that a sustained incident does not
+  #                  spam, short enough to stay on the on-call radar.
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Demonstrates the routing tree without changing the safety invariant:
+    # critical alerts take a child route with a tighter repeat cadence. The
+    # receiver is STILL null — zero external delivery by default. Inspect the
+    # tree with: amtool config routes show --config.file=<this file>
+    - matchers:
+        - severity = "critical"
+      receiver: "null"
+      repeat_interval: 1h
+
+receivers:
+  # Built-in null receiver: acknowledges alerts, delivers nothing.
+  - name: "null"
+
+# Inhibition rules — noise reduction, evaluated locally by Alertmanager.
+#
+# (a) A down collector suppresses the derived host-level warnings that depend
+#     on its metrics. `host != ""` on BOTH sides prevents the empty-label-set
+#     trap: an alert without a `host` label (e.g. a self-monitoring target
+#     going down) must never inhibit host-bearing warnings by vacuous
+#     "" == "" equality.
+# (b) Within one alert_group, a critical tier suppresses the warning tier for
+#     the same entity. `equal` lists every label that must match:
+#       - alert_group pairs: cpu, filesystem, tls-cert (see rules)
+#       - host/mountpoint: filesystem pairs are per-mount; cpu pairs per-host
+#       - instance: probe pairs are per-target (never across targets)
+#     Labels missing on BOTH sides compare equal ("" == ""), which is exactly
+#     what makes one rule shape work for cpu (no mountpoint) and tls (no
+#     host) pairs without cross-inhibiting.
+inhibit_rules:
+  # (a) CollectorTargetDown (critical) inhibits downstream host warnings
+  #     (severity=warning, host-bearing) for the same host.
+  - source_matchers:
+      - alertname = "CollectorTargetDown"
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+      - host != ""
+    equal:
+      - host
+  # (b) Generic within-group severity escalation, per entity.
+  - source_matchers:
+      - severity = "critical"
+      - alert_group != ""
+    target_matchers:
+      - severity = "warning"
+      - alert_group != ""
+    equal:
+      - alert_group
+      - host
+      - mountpoint
+      - instance

@@ -1,0 +1,151 @@
+# promtool unit tests — capacity-planning rules (obs01-capacity-alerts.yml +
+# the HostFilesystemSpaceLow tier from obs01-alerts.yml). Deterministic:
+# synthetic series only, simulated clock, `for:` honoured against 1m.
+#
+# Covers, per the project test policy:
+#   - warning -> critical escalation (92% warns only; 96% trips BOTH tiers)
+#   - inhibition PAIRING labels (alert_group: filesystem on both tiers — the
+#     Alertmanager side is proven live in tests/run-scenarios.sh scenario S3)
+#   - guarded predict_linear: fires on a sustained drain above 70% usage,
+#     and is inert below 70% usage, on a flat (non-draining) disk, and with
+#     fewer than 12 samples in the lookback window.
+#
+# Run via tests/run-unit.sh (or directly:
+#   docker run --rm -v "$PWD:/w" -w /w/config/prometheus/tests \
+#     --entrypoint /bin/promtool prom/prometheus:v3.13.7 \
+#     test rules /w/config/prometheus/tests/obs01-capacity-alerts.test.yml )
+
+rule_files:
+  - ../rules/obs01-alerts.yml
+  - ../rules/obs01-capacity-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1) 92% used (>90, NOT >95): warning tier fires after its 10m sustain;
+  #    critical tier stays inert — the escalation boundary, deterministically.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="scn-fs",mountpoint="/data",fstype="ext4",device="/dev/sdz1"}'
+        values: '107374182400x30'          # 100 GiB
+      - series: 'node_filesystem_avail_bytes{host="scn-fs",mountpoint="/data",fstype="ext4",device="/dev/sdz1"}'
+        values: '8589934592x30'            # 8 GiB free => 92% used
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: HostFilesystemSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alert_group: filesystem
+              host: scn-fs
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/sdz1
+            exp_annotations:
+              summary: "Filesystem nearly full on scn-fs (/data)"
+              description: "Filesystem usage exceeded 90% on scn-fs mountpoint /data for more than 10 minutes. The critical tier (>95%, HostFilesystemSpaceCritical) inhibits this warning for the same host/mountpoint while it is active."
+              runbook: docs/alert-runbooks.md#hostfilesystemspacelow
+      - eval_time: 11m
+        alertname: HostFilesystemSpaceCritical
+        exp_alerts: []
+
+  # 2) 96% used (>95): critical tier fires after 5m; warning tier (10m) also
+  #    fires — Alertmanager inhibition (not the rule engine) suppresses the
+  #    warning's DELIVERY while the critical is active. Flat avail => the
+  #    predict_linear trend rule stays inert (no slope to project).
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="scn-fs",mountpoint="/data",fstype="ext4",device="/dev/sdz1"}'
+        values: '107374182400x30'
+      - series: 'node_filesystem_avail_bytes{host="scn-fs",mountpoint="/data",fstype="ext4",device="/dev/sdz1"}'
+        values: '4294967296x30'            # 4 GiB free => 96% used
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HostFilesystemSpaceCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alert_group: filesystem
+              host: scn-fs
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/sdz1
+            exp_annotations:
+              summary: "Filesystem critically full on scn-fs (/data)"
+              description: "Filesystem usage exceeded 95% on scn-fs mountpoint /data for more than 5 minutes. The warning tier (>90%, HostFilesystemSpaceLow) is inhibited for this host/mountpoint while this critical alert is active."
+              runbook: docs/alert-runbooks.md#hostfilesystemspacecritical
+      - eval_time: 12m
+        alertname: HostFilesystemSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alert_group: filesystem
+              host: scn-fs
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/sdz1
+            exp_annotations:
+              summary: "Filesystem nearly full on scn-fs (/data)"
+              description: "Filesystem usage exceeded 90% on scn-fs mountpoint /data for more than 10 minutes. The critical tier (>95%, HostFilesystemSpaceCritical) inhibits this warning for the same host/mountpoint while it is active."
+              runbook: docs/alert-runbooks.md#hostfilesystemspacelow
+      - eval_time: 12m
+        alertname: HostFilesystemPredictedExhaustion
+        exp_alerts: []
+
+  # 3) Guarded predict_linear — the positive case AND the sample-floor
+  #    negative in one series. 200 GiB total, 50 GiB free (75% used),
+  #    draining 1 GiB per sample: the projection crosses negative, but the
+  #    12-sample floor keeps the rule inert until t=11m; the 10m `for:` then
+  #    delays firing to t=21m.
+  #      eval 10m: 11 samples in window (< 12) -> INERT (floor proven)
+  #      eval 22m: 23 samples, slope sustained -> FIRING
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="scn-cap",mountpoint="/data",fstype="ext4",device="/dev/sdy1"}'
+        values: '214748364800x30'          # 200 GiB
+      - series: 'node_filesystem_avail_bytes{host="scn-cap",mountpoint="/data",fstype="ext4",device="/dev/sdy1"}'
+        values: '53687091200-1073741824x30'  # 50 GiB, -1 GiB per sample
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HostFilesystemPredictedExhaustion
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: HostFilesystemPredictedExhaustion
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alert_group: filesystem
+              host: scn-cap
+              mountpoint: /data
+              fstype: ext4
+              device: /dev/sdy1
+            exp_annotations:
+              summary: "Filesystem on scn-cap (/data) projected to exhaust within 7 days"
+              description: "Linear projection of available filesystem space over the last 6h reaches zero within 7 days on scn-cap /data (current usage above 70%, sustained 10 minutes). This is a capacity-planning signal, not an outage: see the runbook for the diagnostic time-to-exhaustion query."
+              runbook: docs/alert-runbooks.md#hostfilesystempredictedexhaustion
+
+  # 4) predict_linear negative control — draining, but usage NEVER exceeds
+  #    70%: a nearly-empty disk growing fast is not a capacity crisis. Inert.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="scn-cap2",mountpoint="/data",fstype="ext4",device="/dev/sdx1"}'
+        values: '214748364800x30'
+      - series: 'node_filesystem_avail_bytes{host="scn-cap2",mountpoint="/data",fstype="ext4",device="/dev/sdx1"}'
+        values: '161061273600-1073741824x30'  # 150 GiB free (25% used), -1 GiB/sample
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HostFilesystemPredictedExhaustion
+        exp_alerts: []
+
+  # 5) predict_linear negative control — usage above 70% and >12 samples, but
+  #    the disk is FLAT: zero slope projects a constant positive future. Inert.
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{host="scn-cap3",mountpoint="/data",fstype="ext4",device="/dev/sdw1"}'
+        values: '214748364800x30'
+      - series: 'node_filesystem_avail_bytes{host="scn-cap3",mountpoint="/data",fstype="ext4",device="/dev/sdw1"}'
+        values: '53687091200x30'           # 50 GiB free (75% used), flat
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HostFilesystemPredictedExhaustion
+        exp_alerts: []

@@ -13,6 +13,9 @@
 #                       Enable with OBS01_RUN_COLDSTART=1.
 #   alerts-live         OPTIONAL (slow, wall-clock): live scenario observation.
 #                       Enable with OBS01_RUN_ALERTS_LIVE=1.
+#   scenarios           OPTIONAL (slow, wall-clock ~20-25 min): the named
+#                       6-scenario failure/recovery catalog on its own
+#                       isolated stack. Enable with OBS01_RUN_SCENARIOS=1.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,11 +50,18 @@ else
   echo
   echo "SKIPPED  alerts-live (set OBS01_RUN_ALERTS_LIVE=1 to run; ~25 min wall clock)"
 fi
+if [ "${OBS01_RUN_SCENARIOS:-0}" = "1" ]; then
+  run_phase scenarios tests/run-scenarios.sh
+else
+  RESULT[scenarios]=SKIPPED
+  echo
+  echo "SKIPPED  scenarios (set OBS01_RUN_SCENARIOS=1 to run; ~20-25 min wall clock)"
+fi
 
 echo
 echo "============================================"
 echo " run-all aggregate:"
-for k in unit negative package-regression integration isolation backup-restore coldstart alerts-live; do
+for k in unit negative package-regression integration isolation backup-restore coldstart alerts-live scenarios; do
   echo "   $k: ${RESULT[$k]}"
 done
 echo "============================================"

@@ -13,8 +13,8 @@ PASSED=0; FAILED=0
 ok()  { PASSED=$((PASSED+1)); echo "PASSED   $1"; }
 bad() { FAILED=$((FAILED+1)); echo "FAILED   $1"; }
 
-PA=(13010 13011 13012)   # project A: grafana prometheus fixture
-PB=(13020 13021 13022)   # project B
+PA=(13010 13011 13012 13013 13014)   # project A: grafana prometheus fixture alertmanager blackbox
+PB=(13020 13021 13022 13023 13024)   # project B
 UA="http://127.0.0.1:${PA[1]}"
 UB="http://127.0.0.1:${PB[1]}"
 
@@ -47,9 +47,11 @@ mkdir -p "$RUNB"
 python3 fixtures/generate.py --out "$RUNB/timeline" --seed 7 --force >/dev/null
 
 OBS01_PROJECT=obs01-isoa GRAFANA_PORT=${PA[0]} PROM_PORT=${PA[1]} FIXTURE_PORT=${PA[2]} \
+  ALERTMANAGER_PORT=${PA[3]} BLACKBOX_PORT=${PA[4]} \
   bash scripts/demo-up.sh >/tmp/obs01-isoa-up.log 2>&1
 rcA=$?
 OBS01_PROJECT=obs01-isob GRAFANA_PORT=${PB[0]} PROM_PORT=${PB[1]} FIXTURE_PORT=${PB[2]} \
+  ALERTMANAGER_PORT=${PB[3]} BLACKBOX_PORT=${PB[4]} \
   OBS01_TIMELINE="$RUNB/timeline" \
   bash scripts/demo-up.sh >/tmp/obs01-isob-up.log 2>&1
 rcB=$?
@@ -63,13 +65,20 @@ wait_ready "$UA" obs01-isoa && wait_telemetry "$UA" && ok "A telemetry ready" ||
 wait_ready "$UB" obs01-isob && wait_telemetry "$UB" && ok "B telemetry ready" || bad "B telemetry not ready"
 
 echo "== checks =="
-# 1. each project discovers ONLY its own synthetic fleet (2 targets: self + fixture)
+# 1. each project discovers ONLY its own synthetic fleet: exactly 4 targets
+#    with a per-job breakdown (prometheus self, alertmanager, fixture-fleet,
+#    blackbox-http) — and zero real-host (node) targets.
 for pair in "A:$UA" "B:$UB"; do
   n="${pair%%:*}"; url="${pair#*:}"
   T="$(curl -sf "$url/api/v1/targets")"
   CNT="$(printf '%s' "$T" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['data']['activeTargets']))")"
   NODE="$(printf '%s' "$T" | python3 -c "import json,sys; print(sum(1 for t in json.load(sys.stdin)['data']['activeTargets'] if t['labels'].get('job')=='node'))")"
-  [ "$CNT" = "2" ] && ok "$n: exactly 2 discovery targets (self + fixture)" || bad "$n: target count $CNT (expected 2)"
+  JOBS="$(printf '%s' "$T" | python3 -c "
+import json,sys,collections
+c=collections.Counter(t['labels'].get('job') for t in json.load(sys.stdin)['data']['activeTargets'])
+print(','.join(f'{k}={v}' for k,v in sorted(c.items())))")"
+  [ "$CNT" = "4" ] && ok "$n: exactly 4 discovery targets (self + alertmanager + fixture + blackbox)" || bad "$n: target count $CNT (expected 4; jobs: $JOBS)"
+  [ "$JOBS" = "alertmanager=1,blackbox-http=1,fixture-fleet=1,prometheus=1" ] && ok "$n: per-job target breakdown exact ($JOBS)" || bad "$n: unexpected job breakdown ($JOBS)"
   [ "$NODE" = "0" ] && ok "$n: no real-host (node) discovery targets" || bad "$n: $NODE node targets leaked into demo"
 done
 
@@ -93,6 +102,7 @@ fi
 
 # 4. failed startup (port conflict) leaves no state and does not affect B
 OBS01_PROJECT=obs01-isoc GRAFANA_PORT=${PB[0]} PROM_PORT=${PB[1]} FIXTURE_PORT=${PB[2]} \
+  ALERTMANAGER_PORT=${PB[3]} BLACKBOX_PORT=${PB[4]} \
   bash scripts/demo-up.sh >/tmp/obs01-isoc-up.log 2>&1
 rcC=$?
 if [ "$rcC" -ne 0 ]; then

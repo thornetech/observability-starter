@@ -27,7 +27,12 @@
     {"metric": "obs01_fixture_fleet_up", "type": "gauge", "labels": [], "range": [0, 1]},
     {"metric": "obs01_fixture_expected_hosts", "type": "gauge", "labels": [], "range": [0, 16]},
     {"metric": "obs01_demo_scenario_phase", "type": "gauge", "labels": [], "range": [0, 4]},
-    {"metric": "obs01_demo_timeline_complete", "type": "gauge", "labels": [], "range": [0, 1]}
+    {"metric": "obs01_demo_timeline_complete", "type": "gauge", "labels": [], "range": [0, 1]},
+    {"metric": "obs01_backup_job_expected", "type": "gauge", "labels": ["backup_job"], "range": [0, 1]},
+    {"metric": "obs01_backup_last_exit_code", "type": "gauge", "labels": ["backup_job"], "range": [0, 255]},
+    {"metric": "obs01_backup_last_success_timestamp_seconds", "type": "gauge", "labels": ["backup_job"], "range": [1759000000, 1760100000]},
+    {"metric": "obs01_backup_last_verified_restore_timestamp_seconds", "type": "gauge", "labels": ["backup_job"], "range": [1759000000, 1760100000]},
+    {"metric": "obs01_backup_destination_available", "type": "gauge", "labels": ["backup_job"], "range": [0, 1]}
   ],
   "rules": {
     "counters_must_be_monotonic": true,

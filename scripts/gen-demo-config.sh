@@ -2,12 +2,14 @@
 # gen-demo-config.sh <project> <run_dir> — generate a per-project DEMO
 # Prometheus config tree.
 #
-# The generated tree contains ONLY demo discovery: the self job and the
-# fixture-fleet job, plus core rules and demo-guarded rules. It never
-# references config/prometheus/hosts/ (real host discovery), and it lives
-# inside the project's namespaced run directory, so concurrent demo projects
-# cannot see each other's targets and a failed startup leaves nothing behind
-# for the next run (demo-down removes the run directory).
+# The generated tree contains ONLY demo discovery: the self job, the
+# alertmanager self job, the fixture-fleet job, and the blackbox-http job
+# (pointing at the container-network-only synthetic probe target), plus core
+# rules and demo-guarded rules. It never references config/prometheus/hosts/
+# (real host discovery), and it lives inside the project's namespaced run
+# directory, so concurrent demo projects cannot see each other's targets and
+# a failed startup leaves nothing behind for the next run (demo-down removes
+# the run directory).
 #
 # compose.demo.yaml mounts the tree read-only at /etc/prometheus-demo and
 # points Prometheus at <tree>/prometheus.yml.
@@ -21,12 +23,12 @@ RUN_DIR="${2:?usage: gen-demo-config.sh <project> <run_dir>}"
 CONF="$RUN_DIR/prometheus-config"
 
 case "$PROJECT" in
-  obs01-*) ;;
-  *) echo "ERROR: project must start with 'obs01-'" >&2; exit 1 ;;
+  obs01-*|obs04-*|obs05-*) ;;
+  *) echo "ERROR: project must start with 'obs01-', 'obs04-' or 'obs05-'" >&2; exit 1 ;;
 esac
 
 rm -rf "$CONF"
-mkdir -p "$CONF/rules" "$CONF/rules-demo" "$CONF/hosts-demo"
+mkdir -p "$CONF/rules" "$CONF/rules-demo" "$CONF/hosts-demo" "$CONF/blackbox-targets"
 cp "$ROOT"/config/prometheus/rules/*.yml "$CONF/rules/"
 cp "$ROOT"/config/demo/rules-demo/*.yml "$CONF/rules-demo/"
 
@@ -38,6 +40,13 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Same Alertmanager wiring as real mode; the shipped AM config's only
+# receiver is `null` (zero external delivery — see the ADR-003 amendment).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 rule_files:
   - /etc/prometheus-demo/rules/*.yml
   - /etc/prometheus-demo/rules-demo/*.yml
@@ -47,11 +56,34 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
   - job_name: fixture-fleet
     file_sd_configs:
       - files:
           - /etc/prometheus-demo/hosts-demo/*.yml
         refresh_interval: 15s
+
+  # Blackbox probing of the DEMO synthetic target only. The target file is
+  # generated below into blackbox-targets/ — never the real-mode targets/
+  # tree — so demo probing cannot leak into or out of real monitoring.
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    file_sd_configs:
+      - files:
+          - /etc/prometheus-demo/blackbox-targets/*.yml
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
 EOF
 
 cat > "$CONF/hosts-demo/${PROJECT}-fleet.yml" <<'EOF'
@@ -59,6 +91,16 @@ cat > "$CONF/hosts-demo/${PROJECT}-fleet.yml" <<'EOF'
     - "fixture-exporter:9100"
   labels:
     obs01_mode: demo
+EOF
+
+# Demo blackbox target: the compose-network-only synthetic probe target.
+# `service` label feeds the AM group_by and dashboard/service conventions.
+cat > "$CONF/blackbox-targets/${PROJECT}-demo.yml" <<'EOF'
+- targets:
+    - "http://probe-target:8080/"
+  labels:
+    obs01_mode: demo
+    service: demo-probe-target
 EOF
 
 echo "$CONF"

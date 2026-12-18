@@ -44,3 +44,17 @@ actually serves.
 - The demo/real distinction is structural (separate provisioning provider),
   not a banner someone can forget to read — though the notice dashboard and
   docs repeat it anyway.
+
+---
+
+## Amendment — 2026-12-17: catalog grows to six dashboards
+
+The builder now generates SIX dashboard JSONs (five core + one demo-only):
+`service-and-backup-health.json` (`obs01-svcbackup`) was added covering
+Blackbox probe availability/latency/TLS runway, backup process-vs-
+verified-recoverability divergence, and Alertmanager local mechanics
+(including the zero-external-delivery invariant as a visible stat). The
+design system, palette, description rule, and determinism guarantee are
+unchanged; capacity-trend panels were added to Infrastructure Overview
+and Host Details. The "five dashboard JSONs (four core + one demo-only)"
+figure in the original record describes the 2026-12-13 catalog.

@@ -1,0 +1,209 @@
+# promtool unit tests — backup & verified-restore telemetry rules
+# (obs01-backup-alerts.yml). Deterministic: synthetic series only, `for:`
+# honoured against 1m.
+#
+# Clock note: promtool's time() is the SIMULATED 0-based clock, so "old"
+# timestamps are expressed as NEGATIVE epochs (e.g. -700000 => the series is
+# ~8.1 days old at t=0). This keeps age-based rules testable without
+# wall-clock waits.
+#
+# Covers, per the project test policy:
+#   - THE money test: exit code 0 + fresh success timestamp + verified
+#     restore older than 7 days -> BackupRestoreVerificationStale fires.
+#     Execution success is NOT verified recoverability.
+#   - process exit status (BackupJobFailed) vs success staleness
+#     (BackupStale) vs destination availability (BackupDestinationUnavailable)
+#     vs declared-but-silent (BackupTelemetryMissing) stay independent.
+#   - strict zero-vs-absent: an installation with NO backup telemetry emits
+#     nothing and every rule is inert; absence is never treated as failure.
+#   - firing -> recovery transition for the destination gauge.
+#
+# Run via tests/run-unit.sh (or directly:
+#   docker run --rm -v "$PWD:/w" -w /w/config/prometheus/tests \
+#     --entrypoint /bin/promtool prom/prometheus:v3.13.7 \
+#     test rules /w/config/prometheus/tests/obs01-backup-alerts.test.yml )
+
+rule_files:
+  - ../rules/obs01-backup-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1) MONEY TEST — a healthy backup process whose last VERIFIED restore
+  #    test is >7 days old. exit 0, success fresh, destination available,
+  #    job declared: ONLY BackupRestoreVerificationStale fires. Every other
+  #    backup rule is asserted inert at the same instant — the four facts
+  #    are separate signals, and "exit 0" does not buy recovery confidence.
+  - interval: 1m
+    input_series:
+      - series: 'obs01_backup_last_exit_code{backup_job="j1"}'
+        values: '0x30'
+      - series: 'obs01_backup_last_success_timestamp_seconds{backup_job="j1"}'
+        values: '0x30'                    # fresh on the simulated clock
+      - series: 'obs01_backup_last_verified_restore_timestamp_seconds{backup_job="j1"}'
+        values: '-700000x30'              # ~8.1 days old
+      - series: 'obs01_backup_destination_available{backup_job="j1"}'
+        values: '1x30'
+      - series: 'obs01_backup_job_expected{backup_job="j1"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackupRestoreVerificationStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              backup_job: j1
+            exp_annotations:
+              summary: "Restore test for j1 not verified in over 7 days"
+              description: "The last VERIFIED restore test of j1 is more than 7 days old (currently about 700720 seconds ago). This alert fires EVEN WHEN the backup process is healthy (exit 0, fresh success): a backup that nobody has restore-tested is an assumption, not a recovery capability. scripts/restore.sh --metrics-dir=<dir> --backup-job=<job> stamps the timestamp after a verified restore."
+              runbook: docs/alert-runbooks.md#backuprestoreverificationstale
+      - eval_time: 12m
+        alertname: BackupJobFailed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupDestinationUnavailable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupTelemetryMissing
+        exp_alerts: []
+
+  # 2) Process-level failure: exit code 2. BackupJobFailed fires after 5m;
+  #    the success clock is still fresh, so BackupStale stays inert — a
+  #    failed run does not retroactively make the last success stale.
+  - interval: 1m
+    input_series:
+      - series: 'obs01_backup_last_exit_code{backup_job="j2"}'
+        values: '2x30'
+      - series: 'obs01_backup_last_success_timestamp_seconds{backup_job="j2"}'
+        values: '0x30'
+      - series: 'obs01_backup_destination_available{backup_job="j2"}'
+        values: '1x30'
+      - series: 'obs01_backup_job_expected{backup_job="j2"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: BackupJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              backup_job: j2
+            exp_annotations:
+              summary: "Backup job j2 exited non-zero"
+              description: "The last run of backup job j2 exited with code 2 (sustained 5 minutes). This is a PROCESS-level failure: the newest archive may be missing or incomplete. Whether the last SUCCESSFUL backup is still recent is a separate signal (BackupStale); whether restores were ever verified is a separate signal again (BackupRestoreVerificationStale)."
+              runbook: docs/alert-runbooks.md#backupjobfailed
+      - eval_time: 7m
+        alertname: BackupStale
+        exp_alerts: []
+
+  # 3) Success staleness with NO declared registry: the last success is >36h
+  #    old (negative epoch), but no obs01_backup_job_expected series exists.
+  #    BackupStale fires; BackupTelemetryMissing stays INERT (undeclared);
+  #    BackupRestoreVerificationStale stays inert (verified ts absent);
+  #    BackupJobFailed inert (exit code absent). Zero-vs-absent discipline.
+  - interval: 1m
+    input_series:
+      - series: 'obs01_backup_last_success_timestamp_seconds{backup_job="j3"}'
+        values: '-130000x30'              # ~36.1h+ old
+      - series: 'obs01_backup_destination_available{backup_job="j3"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              backup_job: j3
+            exp_annotations:
+              summary: "No successful backup for j3 in over 36 hours"
+              description: "The last SUCCESSFUL run of j3 is more than 36 hours old (currently about 130720 seconds ago). The clock only advances on success — a run that fails still lets this age grow. 36 h assumes a daily-or-better cadence; raise the horizon for slower cadences (see the runbook)."
+              runbook: docs/alert-runbooks.md#backupstale
+      - eval_time: 12m
+        alertname: BackupTelemetryMissing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupRestoreVerificationStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: BackupJobFailed
+        exp_alerts: []
+
+  # 4) Declared but silent: the registry declares the job, yet it has NEVER
+  #    reported a success (no success series at all). BackupTelemetryMissing
+  #    fires after 10m; BackupStale stays inert (absent is not stale).
+  - interval: 1m
+    input_series:
+      - series: 'obs01_backup_job_expected{backup_job="j4"}'
+        values: '1x30'
+      - series: 'obs01_backup_last_exit_code{backup_job="j4"}'
+        values: '0x30'
+      - series: 'obs01_backup_destination_available{backup_job="j4"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackupTelemetryMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              backup_job: j4
+            exp_annotations:
+              summary: "Declared backup job j4 has gone silent"
+              description: "A backup job is declared in the registry (obs01_backup_job_expected == 1) but no successful run has been reported within the last 36 hours — or its telemetry stopped entirely (file removed, exporter dead). Installations that never declared a job emit no registry series and stay inert."
+              runbook: docs/alert-runbooks.md#backuptelemetrymissing
+      - eval_time: 12m
+        alertname: BackupStale
+        exp_alerts: []
+
+  # 5) ZERO-VS-ABSENT, the negative control: an installation that never ran
+  #    a backup with --metrics-dir emits NOTHING. Every backup rule is inert
+  #    at 30m — no series, no alert, no false alarm on a fresh clone.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="192.0.2.20:9100"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackupJobFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BackupDestinationUnavailable
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BackupRestoreVerificationStale
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BackupTelemetryMissing
+        exp_alerts: []
+
+  # 6) Destination unavailable -> recovery transition: gauge 0 for six
+  #    samples (fires after the 5m `for:`), then 1 — the alert resolves when
+  #    the destination comes back, without waiting out any timer.
+  - interval: 1m
+    input_series:
+      - series: 'obs01_backup_destination_available{backup_job="j5"}'
+        values: '0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'obs01_backup_last_exit_code{backup_job="j5"}'
+        values: '0x30'
+      - series: 'obs01_backup_last_success_timestamp_seconds{backup_job="j5"}'
+        values: '0x30'
+      - series: 'obs01_backup_job_expected{backup_job="j5"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: BackupDestinationUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              backup_job: j5
+            exp_annotations:
+              summary: "Backup destination for j5 is unavailable"
+              description: "The backup destination for j5 has been reported unreachable or unwritable for more than 5 minutes. Until a run proves otherwise, treat the most recent archive as unconfirmable; check the destination (mount, share, credentials) before re-running the job."
+              runbook: docs/alert-runbooks.md#backupdestinationunavailable
+      - eval_time: 8m
+        alertname: BackupDestinationUnavailable
+        exp_alerts: []

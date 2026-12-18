@@ -1,0 +1,194 @@
+# promtool unit tests — service-probe (Blackbox) rules
+# (obs01-service-alerts.yml) + the probe-vs-scrape distinction against
+# CollectorTargetDown (obs01-alerts.yml). Deterministic: synthetic series
+# only, simulated clock, `for:` honoured against 1m.
+#
+# Covers, per the project test policy:
+#   - probe failure (probe_success == 0) vs scrape-target failure (up == 0):
+#     each fires ONLY its own rule; the other stays inert.
+#   - latency threshold behaviour above/below 2 s.
+#   - TLS cert-expiry tiering: warning (<14 d), critical (<7 d), already-
+#     expired (critical, warning inert by the >0 guard), and plain-http
+#     targets (no probe_ssl_earliest_cert_expiry series -> both TLS rules
+#     inert BY CONSTRUCTION).
+#   - inhibition pairing labels (alert_group: tls-cert on both tiers — the
+#     Alertmanager side is proven live in tests/run-scenarios.sh scenario S3).
+#
+# `time()` in promtool unit tests is the SIMULATED 0-based clock, so cert
+# expiry timestamps are chosen relative to that clock (e.g. 14d + 600 s).
+#
+# Run via tests/run-unit.sh (or directly:
+#   docker run --rm -v "$PWD:/w" -w /w/config/prometheus/tests \
+#     --entrypoint /bin/promtool prom/prometheus:v3.13.7 \
+#     test rules /w/config/prometheus/tests/obs01-service-alerts.test.yml )
+
+rule_files:
+  - ../rules/obs01-alerts.yml
+  - ../rules/obs01-service-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1) Endpoint fails the probe for >2m -> ServiceEndpointDown fires.
+  #    up is NEVER 0 here (no such series): CollectorTargetDown stays inert —
+  #    a probe failure is not a down exporter. Plain-http target (no TLS
+  #    series): both TLS rules inert by construction, checked at 22m too.
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '0x30'
+      - series: 'up{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ServiceEndpointDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: blackbox-http
+              instance: "http://demo-probe.test/"
+            exp_annotations:
+              summary: "Probed endpoint is down: http://demo-probe.test/"
+              description: "Blackbox probe of http://demo-probe.test/ (job blackbox-http) has failed (probe_success == 0) for more than 2 minutes. This is a PROBE failure, not a scrape-target failure: the blackbox exporter itself is reachable (otherwise up == 0 and CollectorTargetDown would fire instead)."
+              runbook: docs/alert-runbooks.md#serviceendpointdown
+      - eval_time: 4m
+        alertname: CollectorTargetDown
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: TlsCertificateExpiringSoon
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: TlsCertificateExpiringCritical
+        exp_alerts: []
+
+  # 2) The distinction, inverted: the SCRAPE target (blackbox-exporter job
+  #    entry) is unreachable while probe_success is ABSENT (probe never ran).
+  #    CollectorTargetDown fires; ServiceEndpointDown stays inert — absence
+  #    is never treated as a probe result.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CollectorTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: blackbox-http
+              instance: "http://demo-probe.test/"
+            exp_annotations:
+              summary: "Scrape target unreachable: blackbox-http/http://demo-probe.test/"
+              description: "Target http://demo-probe.test/ (job blackbox-http) has been unreachable for more than 2 minutes. Metrics for it are stale, not zero — dashboards will show gaps. Host-bearing warnings for the same host are inhibited while this alert is active."
+              runbook: docs/alert-runbooks.md#collectortargetdown
+      - eval_time: 4m
+        alertname: ServiceEndpointDown
+        exp_alerts: []
+
+  # 3) Healthy probe never alerts (false-positive guard).
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServiceEndpointDown
+        exp_alerts: []
+
+  # 4) Latency above 2 s sustained 5m -> ServiceHighLatency fires; below the
+  #    threshold it never does (same series, two eval windows).
+  - interval: 1m
+    input_series:
+      - series: 'probe_duration_seconds{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '2.5x30'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ServiceHighLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: blackbox-http
+              instance: "http://demo-probe.test/"
+            exp_annotations:
+              summary: "Probed endpoint is slow: http://demo-probe.test/"
+              description: "Blackbox probe of http://demo-probe.test/ (job blackbox-http) has taken more than 2 s (current: 2.50 s) for more than 5 minutes. Example threshold — tune to your endpoint's latency contract."
+              runbook: docs/alert-runbooks.md#servicehighlatency
+  - interval: 1m
+    input_series:
+      - series: 'probe_duration_seconds{job="blackbox-http",instance="http://demo-probe.test/"}'
+        values: '1.5x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServiceHighLatency
+        exp_alerts: []
+
+  # 5) TLS warning tier: expiry chosen so (expiry - time()) crosses under 14d
+  #    at t=11m; the 10m `for:` then delays firing to t=21m. The >0 guard
+  #    keeps the warning distinct from the expired case (test 7).
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-http",instance="https://demo-tls.test/"}'
+        values: '1210200x30'            # 14d + 600 s on the simulated clock
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TlsCertificateExpiringSoon
+        exp_alerts: []                  # not yet <14d at t=600s (strict)
+      - eval_time: 22m
+        alertname: TlsCertificateExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              alert_group: tls-cert
+              job: blackbox-http
+              instance: "https://demo-tls.test/"
+            exp_annotations:
+              summary: "TLS certificate for https://demo-tls.test/ expires in under 14 days"
+              description: "The earliest-expiring certificate served by https://demo-tls.test/ has under 14 days of validity left (currently about 1208880 seconds). Renew before expiry; the critical tier (< 7 days) takes over and inhibits this warning."
+              runbook: docs/alert-runbooks.md#tlscertificateexpiringsoon
+
+  # 6) TLS critical tier (~3.5d left): fires after 5m. The warning tier is
+  #    pending (not reported) at 6m — tiering, and inhibition pairing labels.
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-http",instance="https://demo-tls.test/"}'
+        values: '300000x30'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TlsCertificateExpiringCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alert_group: tls-cert
+              job: blackbox-http
+              instance: "https://demo-tls.test/"
+            exp_annotations:
+              summary: "TLS certificate for https://demo-tls.test/ expires in under 7 days"
+              description: "The earliest-expiring certificate served by https://demo-tls.test/ expires in under 7 days (or has already expired). This critical alert inhibits the warning tier (TlsCertificateExpiringSoon) for the same target via the alert_group=tls-cert inhibit rule."
+              runbook: docs/alert-runbooks.md#tlscertificateexpiringcritical
+      - eval_time: 6m
+        alertname: TlsCertificateExpiringSoon
+        exp_alerts: []                  # pending (for: 10m) — not reported
+
+  # 7) Already-expired certificate (expiry in the PAST): critical fires; the
+  #    warning tier's >0 guard keeps it inert (expired is critical, not
+  #    "expiring soon").
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-http",instance="https://demo-tls.test/"}'
+        values: '-100x30'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TlsCertificateExpiringCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              alert_group: tls-cert
+              job: blackbox-http
+              instance: "https://demo-tls.test/"
+            exp_annotations:
+              summary: "TLS certificate for https://demo-tls.test/ expires in under 7 days"
+              description: "The earliest-expiring certificate served by https://demo-tls.test/ expires in under 7 days (or has already expired). This critical alert inhibits the warning tier (TlsCertificateExpiringSoon) for the same target via the alert_group=tls-cert inhibit rule."
+              runbook: docs/alert-runbooks.md#tlscertificateexpiringcritical
+      - eval_time: 22m
+        alertname: TlsCertificateExpiringSoon
+        exp_alerts: []

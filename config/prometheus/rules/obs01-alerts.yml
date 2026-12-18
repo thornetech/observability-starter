@@ -9,9 +9,18 @@
 #     fatigue (single-sample spikes do not page anyone).
 #   - No-data behavior is explicit: fleet-level absence is guarded by target
 #     existence so an unconfigured fleet does not alert.
-#   - No notification receivers are configured anywhere in this repo
-#     (docs/decisions/003-alerting-scope.md). Wire Alertmanager separately if
-#     you want delivery — see docs/optional-integrations/.
+#   - `alert_group` labels pair warning/critical tiers of the SAME entity so
+#     the Alertmanager inhibit rule "critical suppresses warning within one
+#     alert_group for the same host/mountpoint/instance" applies
+#     (config/alertmanager/alertmanager.yml). Rules without a paired tier
+#     (memory, collector-down, fleet-telemetry) carry no alert_group.
+#   - Every rule links a 1:1 incident runbook via its `runbook:` annotation
+#     (docs/alert-runbooks.md); scripts/check-runbooks.py enforces the
+#     1:1 mapping in both directions.
+#   - The stack ships Alertmanager with the built-in `null` receiver:
+#     routing/grouping/inhibition run locally, ZERO external notification
+#     destinations are configured (docs/decisions/003-alerting-scope.md,
+#     Amendment 2026-12-17). Delivery examples live in docs/configuration.md.
 
 groups:
   - name: obs01-host-health
@@ -21,23 +30,29 @@ groups:
         for: 5m
         labels:
           severity: warning
+          alert_group: cpu
         annotations:
           summary: "High CPU utilization on {{ $labels.host }}"
           description: >-
             CPU utilization exceeded 85% on {{ $labels.host }} for more than 5
             minutes (current: {{ $value | printf "%.1f" }}%).
             Example threshold — tune to your workload baseline.
+          runbook: docs/alert-runbooks.md#hosthighcpuutilization
 
       - alert: HostHighCpuUtilizationCritical
         expr: 100 * (1 - avg by (host) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 95
         for: 2m
         labels:
           severity: critical
+          alert_group: cpu
         annotations:
           summary: "Critically high CPU utilization on {{ $labels.host }}"
           description: >-
             CPU utilization exceeded 95% on {{ $labels.host }} for more than 2
-            minutes (current: {{ $value | printf "%.1f" }}%).
+            minutes (current: {{ $value | printf "%.1f" }}%). The warning tier
+            (HostHighCpuUtilization) is inhibited for this host while this
+            critical alert is active.
+          runbook: docs/alert-runbooks.md#hosthighcpuutilizationcritical
 
       - alert: HostLowMemoryAvailable
         expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 10
@@ -49,6 +64,7 @@ groups:
           description: >-
             Available memory dropped below 10% of total on {{ $labels.host }}
             for more than 5 minutes (current: {{ $value | printf "%.1f" }}% available).
+          runbook: docs/alert-runbooks.md#hostlowmemoryavailable
 
       - alert: HostFilesystemSpaceLow
         expr: >-
@@ -57,11 +73,15 @@ groups:
         for: 10m
         labels:
           severity: warning
+          alert_group: filesystem
         annotations:
           summary: "Filesystem nearly full on {{ $labels.host }} ({{ $labels.mountpoint }})"
           description: >-
             Filesystem usage exceeded 90% on {{ $labels.host }} mountpoint
-            {{ $labels.mountpoint }} for more than 10 minutes.
+            {{ $labels.mountpoint }} for more than 10 minutes. The critical
+            tier (>95%, HostFilesystemSpaceCritical) inhibits this warning
+            for the same host/mountpoint while it is active.
+          runbook: docs/alert-runbooks.md#hostfilesystemspacelow
 
       - alert: CollectorTargetDown
         expr: up == 0
@@ -73,7 +93,9 @@ groups:
           description: >-
             Target {{ $labels.instance }} (job {{ $labels.job }}) has been
             unreachable for more than 2 minutes. Metrics for it are stale,
-            not zero — dashboards will show gaps.
+            not zero — dashboards will show gaps. Host-bearing warnings for
+            the same host are inhibited while this alert is active.
+          runbook: docs/alert-runbooks.md#collectortargetdown
 
       - alert: FleetTelemetryMissing
         expr: >-
@@ -88,3 +110,4 @@ groups:
             node targets exist (file_sd) but no node_boot_time_seconds series is
             being scraped. Likely cause: node_exporter not running / wrong port /
             firewall. This rule stays inert while no node targets are configured.
+          runbook: docs/alert-runbooks.md#fleettelemetrymissing

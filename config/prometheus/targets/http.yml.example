@@ -1,0 +1,28 @@
+# REAL-MONITORING example file_sd target file for the `blackbox-http` job.
+#
+# This file is intentionally NOT loaded (the name does not match targets/*.yml
+# and the shipped example uses documentation addresses only). To probe your
+# own authorized endpoints:
+#   1. Copy this file to config/prometheus/targets/<yourset>.yml
+#   2. Replace the targets with endpoints you are authorized to monitor.
+#      Use https:// URLs to also get TLS certificate-expiry metrics
+#      (probe_ssl_earliest_cert_expiry → TlsCertificateExpiring* rules).
+#   3. Set the `service` label per target — it is the grouping key the
+#      dashboards and Alertmanager routing use (group_by includes 'service').
+#   4. Apply: file_sd auto-refreshes within 15 s (the Prometheus lifecycle
+#      API is intentionally disabled — no reload endpoint ships).
+#
+# The addresses below are RFC 5737 TEST-NET documentation ranges — they are
+# placeholders, never real hosts. Never point this at systems you are not
+# authorized to monitor.
+#
+# Probe mechanics: Prometheus scrapes blackbox-exporter:9115/probe with each
+# target as a URL parameter; `instance` becomes the probed URL, so alert
+# annotations and dashboards identify the endpoint, not the exporter.
+
+- targets:
+    - "https://192.0.2.10/"     # TEST-NET-1 documentation address — replace
+    - "https://192.0.2.11/"     # TEST-NET-1 documentation address — replace
+  labels:
+    service: example-frontend   # fictional example identity — replace with yours
+    env: example

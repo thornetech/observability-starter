@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # scripts/check — the one-command quality gate (agent-guards pattern).
-# Unit-level validation only: no stacks are started. Uses the pinned
-# Prometheus image for promtool (read-only mounts, ephemeral container).
+# Unit-level validation only: no stacks are started. Tooling (promtool,
+# amtool, blackbox_exporter --config.check) runs as EPHEMERAL containers
+# from the pinned images with read-only mounts; the demo-config generator
+# runs into a temp dir. Nothing here binds a port or touches a running
+# stack.
 #
 # Every check prints PASS/FAIL; the summary classifies results honestly
 # (PASSED / FAILED — nothing is silently skipped or counted as passed).
@@ -10,8 +13,12 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-PROM_IMAGE="prom/prometheus:v3.17.0"
-COMPOSE_IMAGE_OK=0
+# Pinned tooling images — exact tags verified pullable (see
+# docs/decisions/006-version-and-release-policy.md). Keep in sync with
+# compose.yaml; tests/run-negative.sh rejects drift.
+PROM_IMAGE="prom/prometheus:v3.13.7"
+AM_IMAGE="prom/alertmanager:v0.35.1"
+BB_IMAGE="prom/blackbox-exporter:v0.30.0"
 
 pass=0; fail=0
 report() { # report <name> <status: 0 ok / 1 bad>
@@ -41,18 +48,73 @@ docker run --rm -v "$ROOT:/w:ro" --entrypoint /bin/promtool "$PROM_IMAGE" \
   check config /w/config/prometheus/prometheus.yml >/dev/null 2>&1
 report "promtool check config" $?
 docker run --rm -v "$ROOT:/w:ro" -w /w --entrypoint /bin/promtool "$PROM_IMAGE" \
-  check rules /w/config/prometheus/rules/obs01-alerts.yml /w/config/demo/rules-demo/obs01-demo-alerts.yml >/dev/null 2>&1
-report "promtool check rules" $?
-docker run --rm -v "$ROOT:/w:ro" -w /w/config/prometheus/tests --entrypoint /bin/promtool "$PROM_IMAGE" \
-  test rules /w/config/prometheus/tests/obs01-alerts.test.yml >/dev/null 2>&1
-report "promtool test rules (13 alert unit tests)" $?
+  check rules /w/config/prometheus/rules/obs01-alerts.yml \
+              /w/config/prometheus/rules/obs01-capacity-alerts.yml \
+              /w/config/prometheus/rules/obs01-service-alerts.yml \
+              /w/config/prometheus/rules/obs01-backup-alerts.yml \
+              /w/config/demo/rules-demo/obs01-demo-alerts.yml >/dev/null 2>&1
+report "promtool check rules (all 5 rule files, 20 rules)" $?
+# Every unit-test file, not just the first: a test file that stops being
+# run is a silent hole in the gate. The count is computed, not asserted.
+test_rc=0
+for t in "$ROOT"/config/prometheus/tests/*.test.yml; do
+  docker run --rm -v "$ROOT:/w:ro" -w /w/config/prometheus/tests --entrypoint /bin/promtool "$PROM_IMAGE" \
+    test rules "/w/config/prometheus/tests/$(basename "$t")" >/dev/null 2>&1 || test_rc=1
+done
+unit_tests=$(cat "$ROOT"/config/prometheus/tests/*.test.yml | grep -c '^[[:space:]]*- interval:' || true)
+report "promtool test rules (all test files, $unit_tests test cases)" $test_rc
 
-echo "== 4. dashboard JSON validation =="
+echo "== 4. alertmanager configuration (amtool, pinned image) =="
+docker run --rm -v "$ROOT/config/alertmanager:/cfg:ro" --entrypoint /bin/amtool "$AM_IMAGE" \
+  check-config /cfg/alertmanager.yml >/dev/null 2>&1
+report "amtool check-config" $?
+docker run --rm -v "$ROOT/config/alertmanager:/cfg:ro" --entrypoint /bin/amtool "$AM_IMAGE" \
+  config routes test --config.file=/cfg/alertmanager.yml \
+  'alertname="RouteProbe"' 'severity="critical"' 'host="h1"' >/dev/null 2>&1
+report "amtool config routes test (critical sample alert)" $?
+docker run --rm -v "$ROOT/config/alertmanager:/cfg:ro" --entrypoint /bin/amtool "$AM_IMAGE" \
+  config routes show --config.file=/cfg/alertmanager.yml 2>/dev/null \
+  | grep -qF '{severity="critical"}'
+report "amtool config routes show (critical child route present)" $?
+# Safety invariant: the shipped config must keep ZERO external delivery —
+# exactly one receiver, and it must be the built-in null receiver.
+recv_count=$(grep -cE '^\s*- name:' "$ROOT/config/alertmanager/alertmanager.yml" || true)
+if [ "$recv_count" -eq 1 ] && grep -qE '^\s*- name:\s*"null"\s*$' "$ROOT/config/alertmanager/alertmanager.yml"; then
+  report "alertmanager safety invariant (single null receiver)" 0
+else
+  report "alertmanager safety invariant (single null receiver)" 1
+fi
+
+echo "== 5. blackbox exporter configuration (pinned image) =="
+docker run --rm -v "$ROOT/config/blackbox:/cfg:ro" --entrypoint /bin/blackbox_exporter "$BB_IMAGE" \
+  --config.file=/cfg/blackbox.yml --config.check >/dev/null 2>&1
+report "blackbox_exporter --config.check" $?
+
+echo "== 6. generated demo config validates (gen-demo-config.sh) =="
+tmp_conf="$(mktemp -d)"
+if bash "$ROOT/scripts/gen-demo-config.sh" obs04-check "$tmp_conf" >/dev/null 2>&1; then
+  docker run --rm -v "$tmp_conf/prometheus-config:/etc/prometheus-demo:ro" \
+    --entrypoint /bin/promtool "$PROM_IMAGE" \
+    check config /etc/prometheus-demo/prometheus.yml >/dev/null 2>&1
+  report "generated demo config validates" $?
+else
+  report "generated demo config validates" 1
+fi
+rm -rf "$tmp_conf"
+
+echo "== 7. runbook coverage gate (1:1 rules <-> docs/alert-runbooks.md) =="
+if python3 "$ROOT/scripts/check-runbooks.py" >/tmp/obs01-runbooks.out 2>&1; then
+  report "check-runbooks.py" 0
+else
+  report "check-runbooks.py" 1; tail -5 /tmp/obs01-runbooks.out
+fi
+
+echo "== 8. dashboard JSON validation =="
 python3 scripts/validate-dashboards.py >/tmp/obs01-vdash.out 2>&1
 vd=$?; tail -1 /tmp/obs01-vdash.out
 report "validate-dashboards.py" $vd
 
-echo "== 5. dashboard builder determinism =="
+echo "== 9. dashboard builder determinism =="
 snap="$(mktemp -d)"
 cp -r dashboards "$snap/dashboards"
 before=$(find dashboards -name '*.json' | sort | xargs cat | sha256sum | cut -d' ' -f1)
@@ -63,12 +125,12 @@ if [ "$det" -ne 0 ]; then rm -rf dashboards; cp -r "$snap/dashboards" dashboards
 rm -rf "$snap"
 report "build-dashboards.py is byte-deterministic" $det
 
-echo "== 6. fixture validation (schema + determinism) =="
+echo "== 10. fixture validation (schema + determinism) =="
 python3 scripts/validate-fixtures.py --determinism >/tmp/obs01-vfix.out 2>&1
 vf=$?; tail -1 /tmp/obs01-vfix.out
 report "validate-fixtures.py --determinism" $vf
 
-echo "== 7. disclosure scan (repo text files) =="
+echo "== 11. disclosure scan (repo text files) =="
 # generic patterns committed in-repo; owner-specific blocklist would live in a
 # gitignored scripts/disclosure-audit.local.json (not shipped). Malformed local
 # blocklist must fail loudly — see scripts/disclosure-audit.py.
@@ -78,9 +140,23 @@ else
   report "disclosure audit clean" 1; tail -5 /tmp/obs01-disc.out
 fi
 
-echo "== 8. documentation links =="
+echo "== 12. documentation links =="
 python3 scripts/check-links.py >/tmp/obs01-links.out 2>&1
 report "markdown relative links resolve" $?
+
+echo "== 13. interactive showcase (determinism + zero-external-runtime) =="
+python3 scripts/build-showcase.py --check >/tmp/obs01-showcase.out 2>&1
+report "showcase byte-determinism (committed == fresh regeneration)" $?
+if grep -qE '<script[^>]+src=|<link[^>]+rel="stylesheet"[^>]+href="http|@import|fetch\(|XMLHttpRequest|url\(https?:' "$ROOT/showcase/index.html"; then
+  report "showcase has zero external runtime references" 1
+else
+  report "showcase has zero external runtime references" 0
+fi
+if [ -f "$ROOT/showcase/index.html" ] && grep -q 'SYNTHETIC SCENARIO DATA' "$ROOT/showcase/index.html"; then
+  report "showcase carries the synthetic-data badge" 0
+else
+  report "showcase carries the synthetic-data badge" 1
+fi
 
 echo
 echo "============================================"

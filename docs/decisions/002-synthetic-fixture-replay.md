@@ -55,3 +55,22 @@ new daemon.
   `rate()` (reset detection).
 - Fixtures add ~750 KB of committed text — deliberate: it is the demo's
   evidence base, reviewable as data, not hidden behind a generator.
+
+---
+
+## Amendment — 2026-12-17: backup-pipeline story + serve-time age rebase
+
+The timeline now also carries a synthetic backup job (`backup_job=
+"demo-backup"`): process health is constant (exit 0, fresh success,
+destination available) while the last VERIFIED restore test is 8 days
+stale until a synthetic restore test lands at cycle 64 — the divergence
+the `BackupRestoreVerificationStale` rule exists for.
+
+Mechanism note (determinism preserved): age-based metrics cannot be baked
+"now"-relative without breaking byte-determinism, so timestamps are baked
+against a fixed anchor epoch (`backup_story.ts_anchor_epoch` in the
+manifest) and `demo-replay.sh` re-expresses each timestamp's AGE
+(`anchor − baked`) against the wall clock at serve time. The transform
+touches only the two `*_timestamp_seconds` exposition lines; committed
+files stay schema-valid, deterministic, and diffable. A timeline without
+an anchor passes through unchanged.

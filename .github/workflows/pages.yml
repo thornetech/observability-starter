@@ -1,0 +1,96 @@
+# GitHub Pages deployment for the static interactive scenario showcase.
+#
+# Modeled on the ThorneTech org pattern (local-ai-infrastructure pages.yml).
+# Action pin verification (2026-12-18, org-verified SHAs — re-verify whenever
+# a major version changes):
+#   actions/checkout v7.0.1            -> 3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/upload-pages-artifact v5.0.0 -> fc324d3547104276b827a68afc52ff2a11cc49c9
+#   actions/deploy-pages v5.0.1        -> 368f82528645a54fb793d4d04e342629a3f51346
+#
+# Design constraints:
+#   - main branch only (no pull-request deployment); workflow_dispatch allowed.
+#   - Least privilege: top-level contents: read; the deploy job adds only
+#     pages: write + id-token: write (standard GitHub Pages OIDC environment;
+#     no personal access tokens, no new credentials).
+#   - Validation-gated: the deploy job needs the validate job, which runs
+#     the showcase determinism gate (scripts/build-showcase.py --check) and
+#     the disclosure audit before anything is uploaded.
+#   - Race prevention: concurrency group `pages`, cancel-in-progress: false
+#     (a running deployment is never cancelled mid-flight).
+#   - Allowlisted artifact: EXACTLY ONE file — the generated showcase at the
+#     site root. The artifact set is inspected before publishing (file count
+#     == 1; byte-compare against the committed generated source). The rest
+#     of the repository, private evidence, assessment reports, and runtime
+#     files are never published. The showcase is self-contained (inline
+#     CSS/JS/SVG + embedded data): zero external runtime requests.
+#   - The existing CI workflow (.github/workflows/ci.yml) is untouched.
+
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (node24)
+        with:
+          python-version: "3.12"
+
+      - name: Showcase determinism + disclosure gates
+        run: |
+          python3 scripts/build-showcase.py --check
+          python3 scripts/disclosure-audit.py
+
+  deploy:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assemble allowlisted artifact and inspect it
+        # Allowlist: the generated showcase at the site root, nothing else.
+        # Inspection runs BEFORE upload: exactly one file, byte-identical to
+        # the committed generated source.
+        run: |
+          mkdir -p _site
+          cp showcase/index.html _site/index.html
+          find _site -type f | sort
+          test "$(find _site -type f | wc -l)" -eq 1
+          cmp _site/index.html showcase/index.html
+          sha256sum _site/index.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

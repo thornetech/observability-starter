@@ -40,8 +40,16 @@ windows over the generated counters, ):
   HostLowMemoryAvailable            pending ~48, FIRING ~68, resolves ~78
   DemoHostTelemetryMissing          pending ~56, FIRING ~64, resolves ~72
   HostFilesystemSpaceLow            pending ~45, FIRING ~85, resolves ~90
+  BackupRestoreVerificationStale    pending ~1, FIRING ~41, resolves ~64
+  HostFilesystemPredictedExhaustion  pending ~25, FIRING ~65, resolves ~90
 Deterministic verification of these transitions (no wall-clock waiting):
   `promtool test rules` — config/prometheus/tests/obs01-alerts.test.yml.
+
+The backup-pipeline arc (healthy process vs. stale VERIFIED restore until a
+synthetic restore test lands at cycle 64) uses timestamps baked against a
+fixed anchor epoch; scripts/demo-replay.sh re-expresses them against the
+wall clock at serve time so the age-based rules tell their story at ANY
+replay time (see fixtures/README.md).
 
 Usage:
   python3 fixtures/generate.py            # regenerate fixtures/timeline/
@@ -93,6 +101,18 @@ GPU_COUNT = 2
 GPU_FB_TOTAL = 24 * 1024**3  # fictional 24 GiB — deliberately NOT real hardware spec
 
 NODE03_MISSING = range(56, 72)  # cycles where demo-node-03 emits no telemetry
+
+# Backup-pipeline story (synthetic): the job runs cleanly (exit 0, fresh
+# success, destination reachable) while the last VERIFIED restore test is
+# stale until a synthetic restore test lands at BACKUP_RESTORE_TEST_CYCLE.
+# Timestamps are baked against a FIXED anchor epoch so the committed
+# timeline stays deterministic; demo-replay.sh re-expresses the ages
+# against the wall clock at serve time (served = now - (anchor - baked)).
+BACKUP_JOB = "demo-backup"
+BACKUP_TS_ANCHOR = 1760000000           # fixed reference epoch (never "now")
+BACKUP_SUCCESS_AGE_S = 300              # last success 5 min old at anchor
+BACKUP_RESTORE_STALE_AGE_S = 8 * 86400  # last verified restore 8 days old
+BACKUP_RESTORE_TEST_CYCLE = 64          # synthetic restore test lands here
 
 
 def busy_fraction(host: str, c: int, rng: random.Random) -> float:
@@ -330,6 +350,21 @@ def gen_cycle(c: int, cycles: int, rng: random.Random) -> list[str]:
         emit("DCGM_FI_DEV_GPU_TEMP", gl, round(temp, 1))
         emit("DCGM_FI_DEV_POWER_USAGE", gl, round(power, 1))
         emit("DCGM_FI_DEV_FAN_SPEED", gl, round(fan, 1))
+
+    # synthetic backup-pipeline telemetry — process health vs. VERIFIED
+    # restore freshness (see BACKUP_* constants; no rng draws here, so the
+    # deterministic byte-output of every other series is unaffected).
+    bl = [("backup_job", BACKUP_JOB)]
+    lines.append(f"# {BACKUP_JOB} cycle {c:03d} (phase {phase}) — process health vs verified-restore freshness")
+    emit("obs01_backup_job_expected", bl, 1)
+    emit("obs01_backup_last_exit_code", bl, 0)
+    emit("obs01_backup_destination_available", bl, 1)
+    emit("obs01_backup_last_success_timestamp_seconds", bl,
+         BACKUP_TS_ANCHOR - BACKUP_SUCCESS_AGE_S)
+    restore_age = (BACKUP_SUCCESS_AGE_S if c >= BACKUP_RESTORE_TEST_CYCLE
+                   else BACKUP_RESTORE_STALE_AGE_S)
+    emit("obs01_backup_last_verified_restore_timestamp_seconds", bl,
+         BACKUP_TS_ANCHOR - restore_age)
     return lines
 
 
@@ -378,6 +413,13 @@ def main() -> int:
         "synthetic": True,
         "hosts": sorted(HOSTS.keys()) + [GPU_HOST],
         "node03_missing_cycles": [c for c in NODE03_MISSING],
+        "backup_story": {
+            "job": BACKUP_JOB,
+            "ts_anchor_epoch": BACKUP_TS_ANCHOR,
+            "success_age_seconds_at_anchor": BACKUP_SUCCESS_AGE_S,
+            "restore_stale_age_seconds": BACKUP_RESTORE_STALE_AGE_S,
+            "restore_test_cycle": BACKUP_RESTORE_TEST_CYCLE,
+        },
         "phase_map": {
             "0": "NORMAL", "1": "DEGRADED", "2": "ALERTING",
             "3": "RECOVERING", "4": "NORMAL (recovered)",
@@ -392,6 +434,8 @@ def main() -> int:
             "HostLowMemoryAvailable": "pending ~48, firing ~68, resolves ~78",
             "DemoHostTelemetryMissing": "pending ~56, firing ~64, resolves ~72",
             "HostFilesystemSpaceLow": "pending ~45, firing ~85, resolves ~90",
+            "BackupRestoreVerificationStale": "pending ~1, firing ~41, resolves ~64",
+            "HostFilesystemPredictedExhaustion": "pending ~25, firing ~65, resolves ~90",
         },
     }
     with open(os.path.join(args.out, "manifest.json"), "w") as f:

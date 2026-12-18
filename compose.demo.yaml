@@ -1,22 +1,38 @@
 # observability-starter — DEMO MODE overlay (synthetic telemetry fleet).
 #
 # Adds a dedicated fixture exporter that serves the pre-generated synthetic
-# timeline (fixtures/timeline/) and a demo-mode Grafana dashboard provider
-# (the "DEMO NOTICE" dashboard is loaded ONLY with this overlay).
+# timeline (fixtures/timeline/), a demo-mode Grafana dashboard provider (the
+# "DEMO NOTICE" dashboard is loaded ONLY with this overlay), and an isolated
+# local synthetic HTTP probe target so Blackbox Exporter probing works live in
+# demo/CI WITHOUT any external network egress.
 #
 # Usage:
 #   docker compose -f compose.yaml -f compose.demo.yaml -p obs01-demo up -d
 #   (scripts/demo-up.sh wraps this and also starts the paced fixture replay.)
 #
-# Everything here is namespaced `fixture-*` / demo-scoped. scripts/demo-down.sh
-# removes containers, networks, and generated runtime files, and only touches
-# resources whose names provably belong to this project.
-# All demo telemetry is synthetic — see fixtures/README.md. No real host,
-# GPU, or network is monitored or touched by this overlay.
+# Everything here is namespaced `fixture-*` / `probe-target` / demo-scoped.
+# scripts/demo-down.sh removes containers, networks, and generated runtime
+# files, and only touches resources whose names provably belong to this
+# project. All demo telemetry is synthetic — see fixtures/README.md. No real
+# host, GPU, or network is monitored or touched by this overlay. The probe
+# target is container-network-only (no published host port) and serves a
+# static synthetic page; it never reaches the internet.
+#
+# Hardening: every service added or extended by this overlay inherits the
+# same least-privilege posture as compose.yaml (no-new-privileges, ALL
+# capabilities dropped, bounded mem_limit + cpus). A read-only root filesystem
+# is set where the image tolerates it; deviations are documented inline.
 
 services:
   fixture-exporter:
     image: prom/node-exporter:v1.13.1
+    # Same least-privilege posture as the compose.yaml hardening anchor
+    # (no-new-privileges + cap_drop ALL). YAML anchors do not cross files,
+    # so the overlay re-declares them explicitly — identical values.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     command:
       - --collector.disable-defaults
       - --collector.textfile
@@ -26,8 +42,62 @@ services:
       - ${OBS01_RUN_DIR:-./fixtures/run}/textfile:/obs01-fixtures/textfile:ro
     ports:
       - "127.0.0.1:${FIXTURE_PORT:-9100}:9100"
+    # Resource bounds: with default collectors disabled the exporter is a thin
+    # textfile server; 128 MiB / 0.25 CPU is ample (docs/deployment.md).
+    mem_limit: 128m
+    cpus: 0.25
+    # Read-only root FS: the textfile directory is a read-only bind and the
+    # exporter writes nothing else; the image runs as nobody (uid 65534) and
+    # needs no capabilities. /tmp is a bounded tmpfs.
+    read_only: true
+    tmpfs:
+      - /tmp
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9100/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 5s
+    restart: unless-stopped
+
+  # Isolated synthetic HTTP target for Blackbox Exporter demo/CI probing.
+  # Container-network only — NO published host port, NO internet egress. It
+  # serves a static synthetic page from a read-only bind so the http_2xx probe
+  # has a real local endpoint to hit; stopping this container is how the S2
+  # outage scenario drives probe_success to 0.
+  probe-target:
+    image: busybox:1.37.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # busybox httpd serves the static demo page; -f keeps it in the foreground.
+    command:
+      - httpd
+      - -f
+      - -p
+      - "8080"
+      - -h
+      - /www
+    volumes:
+      - ./config/demo/probe-target:/www:ro
+    # No `ports:` — reachable only from other containers on the compose
+    # network (blackbox-exporter probes http://probe-target:8080/). This is
+    # deliberate: the demo target must never be exposed on the host.
+    expose:
+      - "8080"
+    # Resource bounds: busybox httpd is tiny; 64 MiB / 0.25 CPU.
+    mem_limit: 64m
+    cpus: 0.25
+    # Read-only root FS: httpd serves from the read-only /www bind and writes
+    # nothing; /tmp is a bounded tmpfs. The image default user is root, but ALL
+    # capabilities are dropped and no-new-privileges is set, so it cannot
+    # escalate; it binds an unprivileged port (8080).
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/"]
       interval: 15s
       timeout: 5s
       retries: 4

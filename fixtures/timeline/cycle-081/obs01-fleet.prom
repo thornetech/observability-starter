@@ -116,3 +116,9 @@ DCGM_FI_DEV_FB_FREE{host="demo-gpu-01",gpu="1",model="synthetic-gpu-24g"} 175908
 DCGM_FI_DEV_GPU_TEMP{host="demo-gpu-01",gpu="1",model="synthetic-gpu-24g"} 63.30
 DCGM_FI_DEV_POWER_USAGE{host="demo-gpu-01",gpu="1",model="synthetic-gpu-24g"} 271.70
 DCGM_FI_DEV_FAN_SPEED{host="demo-gpu-01",gpu="1",model="synthetic-gpu-24g"} 69.50
+# demo-backup cycle 081 (phase 3) — process health vs verified-restore freshness
+obs01_backup_job_expected{backup_job="demo-backup"} 1
+obs01_backup_last_exit_code{backup_job="demo-backup"} 0
+obs01_backup_destination_available{backup_job="demo-backup"} 1
+obs01_backup_last_success_timestamp_seconds{backup_job="demo-backup"} 1759999700
+obs01_backup_last_verified_restore_timestamp_seconds{backup_job="demo-backup"} 1759999700

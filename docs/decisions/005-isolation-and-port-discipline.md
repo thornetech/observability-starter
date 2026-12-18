@@ -46,3 +46,18 @@ possible, and removable without collateral damage.
   namespaced resources.
 - Slightly more script surface (name guards, port checks) — accepted cost
   for provable isolation.
+
+---
+
+## Amendment — 2026-12-17: scenario band + no-host-port probe target
+
+The 6-scenario catalog (`tests/run-scenarios.sh`) runs on its own
+dedicated loopback band under a dedicated project name (defaults:
+`obs04-verify`, grafana 13000 / prometheus 19090 / alertmanager 19093 /
+fixture 19100 / blackbox 19115, restore-side offsets 19091/13001/19094/
+19095; every value overridable). The demo probe target publishes NO host
+port at all (container-network only). All pre-existing disciplines in
+this record apply unchanged: loopback-only bindings, fail-early port
+checks, project-prefix namespacing, positive-identification teardown,
+and the zero-leftover assertion (containers/volumes/networks) at the end
+of every suite.

@@ -5,16 +5,39 @@
 #                        (or use scripts/demo-up.sh, which also starts the fixture replay)
 #
 # Deliberate choices:
-#   - Pinned image versions (verified available 2026-12-13). No floating `latest`.
+#   - Pinned image versions (exact tags verified pullable 2026-12-17; see
+#     docs/decisions/006-version-and-release-policy.md). No floating `latest`.
 #   - Published ports bind to 127.0.0.1 only. Change ports via .env if occupied.
 #   - No host-root mounts, no docker socket, no privileged containers.
+#   - Least privilege on every service: no-new-privileges + ALL capabilities
+#     dropped. A read-only root filesystem (with a bounded /tmp tmpfs) is set
+#     where the image tolerates it without breaking startup; every service that
+#     deviates says so inline and in docs/deployment.md. Exceptions are honest,
+#     not silent.
+#   - Bounded resources on every service (mem_limit + cpus), sized for a small
+#     SMB host; docs/deployment.md records observed usage and the sizing
+#     rationale. tests/run-coldstart.sh asserts the limits via `docker inspect`.
+#   - Alertmanager defaults to a local `null` receiver: routing, grouping,
+#     repeat intervals, and inhibition are configured and validated, but ZERO
+#     external notification destinations exist in this repo.
+#   - Blackbox Exporter probes only targets you declare; the shipped example
+#     target file is inert (RFC 5737 documentation addresses).
 #   - Persistent data lives in named volumes (backup/restore: docs/backup-restore.md).
 
 name: obs01-starter
 
+# Shared hardening defaults merged into every service below via YAML anchor.
+# A service that cannot run with one of these (and why) is documented inline.
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   prometheus:
-    image: prom/prometheus:v3.17.0
+    <<: *hardening
+    image: prom/prometheus:v3.13.7
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -26,6 +49,17 @@ services:
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:${PROM_PORT:-9090}:9090"
+    # Resource bounds: observed RSS ~120 MB at starter cardinality (hours after
+    # start, isolated demo stack); 1 GiB / 1 CPU leaves headroom for retention
+    # and rule evaluation without starving the host.
+    mem_limit: 1g
+    cpus: 1.0
+    # Read-only root FS: Prometheus writes only to /prometheus (named volume,
+    # already writable) and /tmp; the image runs as nobody (uid 65534) and needs
+    # no capabilities. /tmp is a bounded tmpfs. Verified to start cleanly.
+    read_only: true
+    tmpfs:
+      - /tmp
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/healthy"]
       interval: 10s
@@ -35,7 +69,8 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana-oss:13.0.2
+    <<: *hardening
+    image: grafana/grafana:13.4.0
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       # REQUIRED — there is no usable default password in this repo.
@@ -53,6 +88,20 @@ services:
       - grafana-data:/var/lib/grafana
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    # Resource bounds: observed RSS ~830 MB with provisioned dashboards and query
+    # load (upper bound, not idle — docs/deployment.md). 1536 MiB gives ~85%
+    # headroom over the observed peak; 1 CPU matches the query load.
+    mem_limit: 1536m
+    cpus: 1.0
+    # Exception (documented): root filesystem is NOT read-only. Grafana's
+    # entrypoint and the provisioning path write under /etc/grafana and /tmp at
+    # startup, and the demo overlay nests a bind inside the provisioning tree —
+    # a read-only root FS breaks provisioning. /tmp is a bounded tmpfs; the
+    # persistent state volume (grafana-data) is separate. Runs as the image's
+    # non-root grafana user (uid 472); capabilities fully dropped and
+    # no-new-privileges set.
+    tmpfs:
+      - /tmp
     depends_on:
       prometheus:
         condition: service_healthy
@@ -62,6 +111,68 @@ services:
     # (scripts/demo-up.sh curls GET /api/health). Do not read "no healthcheck"
     # as an oversight — see docs/decisions/005-isolation-and-port-discipline.md.
 
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=0.0.0.0:9093
+    volumes:
+      - ./config/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    # Resource bounds: Alertmanager is a small routing/grouping process; 256 MiB
+    # / 0.5 CPU is generous for a starter fleet.
+    mem_limit: 256m
+    cpus: 0.5
+    # Read-only root FS: Alertmanager writes only to /alertmanager (named volume)
+    # and /tmp; the image runs as nobody (uid 65534) and needs no capabilities.
+    # /tmp is a bounded tmpfs. Verified to start cleanly.
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9093/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    restart: unless-stopped
+
+  blackbox-exporter:
+    <<: *hardening
+    image: prom/blackbox-exporter:v0.30.0
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+      - --web.listen-address=0.0.0.0:9115
+    volumes:
+      - ./config/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    ports:
+      - "127.0.0.1:${BLACKBOX_PORT:-9115}:9115"
+    # Resource bounds: the prober is event-driven and tiny at starter scale;
+    # 128 MiB / 0.25 CPU is ample.
+    mem_limit: 128m
+    cpus: 0.25
+    # Exception (documented): root filesystem is NOT read-only and the container
+    # runs as root (uid 0) inside the namespace — the upstream image default. It
+    # binds an unprivileged port (9115) and needs no capabilities, so ALL caps
+    # are dropped and no-new-privileges is set: it cannot escalate or reacquire
+    # privilege. /tmp is a bounded tmpfs. The config mount is read-only. A
+    # read-only root FS is not set because the image's startup path touches the
+    # filesystem beyond /tmp; this is an honest, bounded exception.
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9115/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    restart: unless-stopped
+
 volumes:
   prometheus-data:
   grafana-data:
+  alertmanager-data:

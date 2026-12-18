@@ -1,0 +1,121 @@
+# observability-starter — backup & verified-restore telemetry alert rules.
+#
+# Loaded in BOTH modes: scripts/gen-demo-config.sh copies rules/*.yml into
+# the generated demo tree. These rules evaluate the textfile metrics that
+# scripts/backup.sh and scripts/restore.sh emit when invoked with
+# --metrics-dir=<node_exporter textfile dir> (docs/backup-restore.md):
+#
+#   obs01_backup_job_expected{backup_job=...}                        0/1
+#   obs01_backup_last_exit_code{backup_job=...}                      0 = clean exit
+#   obs01_backup_last_success_timestamp_seconds{backup_job=...}      epoch
+#   obs01_backup_last_verified_restore_timestamp_seconds{backup_job} epoch
+#   obs01_backup_destination_available{backup_job=...}               0/1
+#
+# The four facts are DELIBERATELY SEPARATE:
+#   - process exit status   (did the last run's process exit cleanly?)
+#   - last successful backup (when did data last actually get captured?)
+#   - last VERIFIED restore (when did a restore of that data last get
+#                            proven — not assumed — by an actual test?)
+#   - destination availability (is the backup target reachable/writable?)
+# A job can be exit-0 with a stale verified restore (BackupRestore-
+# VerificationStale fires): execution success is NOT verified recoverability.
+#
+# Zero-vs-absent discipline (strict): every expression here is a comparison
+# that filters out absent series. An installation that never ran a backup
+# with --metrics-dir emits NOTHING and every rule stays inert — absence is
+# never treated as failure. BackupTelemetryMissing is the one exception by
+# design: it fires only for a job the operator DECLARED (registry gauge == 1)
+# that then went silent.
+#
+# Cadence assumption: BackupStale's 36 h horizon and BackupTelemetryMissing's
+# 36 h freshness window assume a backup cadence of daily or better (the
+# reference SMB pattern). Weekly-cadence installs MUST raise both horizons to
+# their cadence + grace before relying on these rules (runbook:
+# docs/alert-runbooks.md#backupstale).
+#
+# Every rule links a 1:1 incident runbook (docs/alert-runbooks.md);
+# scripts/check-runbooks.py enforces the mapping.
+
+groups:
+  - name: obs01-backup
+    rules:
+      - alert: BackupJobFailed
+        expr: obs01_backup_last_exit_code != 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup job {{ $labels.backup_job }} exited non-zero"
+          description: >-
+            The last run of backup job {{ $labels.backup_job }} exited with
+            code {{ $value | printf "%.0f" }} (sustained 5 minutes). This is a
+            PROCESS-level failure: the newest archive may be missing or
+            incomplete. Whether the last SUCCESSFUL backup is still recent is
+            a separate signal (BackupStale); whether restores were ever
+            verified is a separate signal again (BackupRestoreVerificationStale).
+          runbook: docs/alert-runbooks.md#backupjobfailed
+
+      - alert: BackupDestinationUnavailable
+        expr: obs01_backup_destination_available == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup destination for {{ $labels.backup_job }} is unavailable"
+          description: >-
+            The backup destination for {{ $labels.backup_job }} has been
+            reported unreachable or unwritable for more than 5 minutes. Until
+            a run proves otherwise, treat the most recent archive as
+            unconfirmable; check the destination (mount, share, credentials)
+            before re-running the job.
+          runbook: docs/alert-runbooks.md#backupdestinationunavailable
+
+      - alert: BackupStale
+        expr: (time() - obs01_backup_last_success_timestamp_seconds) > 36 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No successful backup for {{ $labels.backup_job }} in over 36 hours"
+          description: >-
+            The last SUCCESSFUL run of {{ $labels.backup_job }} is more than
+            36 hours old (currently about {{ $value | printf "%.0f" }} seconds
+            ago). The clock only advances on success — a run that fails still
+            lets this age grow. 36 h assumes a daily-or-better cadence; raise
+            the horizon for slower cadences (see the runbook).
+          runbook: docs/alert-runbooks.md#backupstale
+
+      - alert: BackupRestoreVerificationStale
+        expr: (time() - obs01_backup_last_verified_restore_timestamp_seconds) > 7 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Restore test for {{ $labels.backup_job }} not verified in over 7 days"
+          description: >-
+            The last VERIFIED restore test of {{ $labels.backup_job }} is more
+            than 7 days old (currently about {{ $value | printf "%.0f" }}
+            seconds ago). This alert fires EVEN WHEN the backup process is
+            healthy (exit 0, fresh success): a backup that nobody has
+            restore-tested is an assumption, not a recovery capability.
+            scripts/restore.sh --metrics-dir=<dir> --backup-job=<job> stamps
+            the timestamp after a verified restore.
+          runbook: docs/alert-runbooks.md#backuprestoreverificationstale
+
+      - alert: BackupTelemetryMissing
+        expr: >-
+          obs01_backup_job_expected == 1
+            unless on(backup_job)
+          (obs01_backup_last_success_timestamp_seconds > (time() - 36 * 3600))
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Declared backup job {{ $labels.backup_job }} has gone silent"
+          description: >-
+            A backup job is declared in the registry
+            (obs01_backup_job_expected == 1) but no successful run has been
+            reported within the last 36 hours — or its telemetry stopped
+            entirely (file removed, exporter dead). Installations that never
+            declared a job emit no registry series and stay inert.
+          runbook: docs/alert-runbooks.md#backuptelemetrymissing

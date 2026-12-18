@@ -1,6 +1,6 @@
 # promtool unit tests for the alert rules — deterministic, no wall-clock demo
 # waiting. Run via tests/run-unit.sh (or directly:
-#   docker run --rm -v "$PWD:/w" --entrypoint /bin/promtool prom/prometheus:v3.17.0 \
+#   docker run --rm -v "$PWD:/w" --entrypoint /bin/promtool prom/prometheus:v3.13.7 \
 #     test rules /w/config/prometheus/tests/obs01-alerts.test.yml )
 #
 # Synthetic input series only; identities are fictional (TEST-NET addresses).
@@ -8,6 +8,8 @@
 # exp_labels reflect what promtool reports: rule labels + surviving series
 # labels (no alertstate key); exp_annotations must match the rendered
 # annotation strings exactly (they double as documentation of the templates).
+# Every rule now carries a `runbook:` annotation (docs/alert-runbooks.md),
+# so every firing expectation below pins it too.
 
 rule_files:
   - ../rules/obs01-alerts.yml
@@ -32,10 +34,12 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              alert_group: cpu
               host: h1
             exp_annotations:
               summary: "High CPU utilization on h1"
               description: "CPU utilization exceeded 85% on h1 for more than 5 minutes (current: 92.0%). Example threshold — tune to your workload baseline."
+              runbook: docs/alert-runbooks.md#hosthighcpuutilization
       - eval_time: 15m
         alertname: HostHighCpuUtilizationCritical
         exp_alerts: []
@@ -50,7 +54,8 @@ tests:
         alertname: HostHighCpuUtilization
         exp_alerts: []
 
-  # 3) 97% CPU trips BOTH warning and critical (severity layering).
+  # 3) 97% CPU trips BOTH warning and critical (severity layering); both
+  #    carry alert_group=cpu so the AM inhibit rule pairs them per host.
   - interval: 1m
     input_series:
       - series: 'node_cpu_seconds_total{host="h2",cpu="0",mode="idle"}'
@@ -61,19 +66,23 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              alert_group: cpu
               host: h2
             exp_annotations:
               summary: "High CPU utilization on h2"
               description: "CPU utilization exceeded 85% on h2 for more than 5 minutes (current: 97.0%). Example threshold — tune to your workload baseline."
+              runbook: docs/alert-runbooks.md#hosthighcpuutilization
       - eval_time: 15m
         alertname: HostHighCpuUtilizationCritical
         exp_alerts:
           - exp_labels:
               severity: critical
+              alert_group: cpu
               host: h2
             exp_annotations:
               summary: "Critically high CPU utilization on h2"
-              description: "CPU utilization exceeded 95% on h2 for more than 2 minutes (current: 97.0%)."
+              description: "CPU utilization exceeded 95% on h2 for more than 2 minutes (current: 97.0%). The warning tier (HostHighCpuUtilization) is inhibited for this host while this critical alert is active."
+              runbook: docs/alert-runbooks.md#hosthighcpuutilizationcritical
 
   # 4) Low available memory (<10% of total, sustained 5m) warns.
   - interval: 1m
@@ -92,8 +101,11 @@ tests:
             exp_annotations:
               summary: "Low available memory on h1"
               description: "Available memory dropped below 10% of total on h1 for more than 5 minutes (current: 7.0% available)."
+              runbook: docs/alert-runbooks.md#hostlowmemoryavailable
 
   # 5) Filesystem >90% used for 10m warns (labels survive from the series).
+  #    95% used is NOT >95, so the critical tier stays inert at this level —
+  #    the escalation boundary is proven deterministically here.
   - interval: 1m
     input_series:
       - series: 'node_filesystem_size_bytes{host="h1",mountpoint="/data",fstype="ext4",device="/dev/sda2"}'
@@ -106,13 +118,18 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              alert_group: filesystem
               host: h1
               mountpoint: /data
               fstype: ext4
               device: /dev/sda2
             exp_annotations:
               summary: "Filesystem nearly full on h1 (/data)"
-              description: "Filesystem usage exceeded 90% on h1 mountpoint /data for more than 10 minutes."
+              description: "Filesystem usage exceeded 90% on h1 mountpoint /data for more than 10 minutes. The critical tier (>95%, HostFilesystemSpaceCritical) inhibits this warning for the same host/mountpoint while it is active."
+              runbook: docs/alert-runbooks.md#hostfilesystemspacelow
+      - eval_time: 25m
+        alertname: HostFilesystemSpaceCritical
+        exp_alerts: []
 
   # 6) Target down for >2m alerts with full series identity.
   #    node_boot_time_seconds present so FleetTelemetryMissing stays inert.
@@ -133,7 +150,8 @@ tests:
               host: h1
             exp_annotations:
               summary: "Scrape target unreachable: node/192.0.2.11:9100"
-              description: "Target 192.0.2.11:9100 (job node) has been unreachable for more than 2 minutes. Metrics for it are stale, not zero — dashboards will show gaps."
+              description: "Target 192.0.2.11:9100 (job node) has been unreachable for more than 2 minutes. Metrics for it are stale, not zero — dashboards will show gaps. Host-bearing warnings for the same host are inhibited while this alert is active."
+              runbook: docs/alert-runbooks.md#collectortargetdown
 
   # 7) FleetTelemetryMissing: node targets exist but report nothing.
   - interval: 1m
@@ -150,6 +168,7 @@ tests:
             exp_annotations:
               summary: "No host telemetry at all despite configured node targets"
               description: "node targets exist (file_sd) but no node_boot_time_seconds series is being scraped. Likely cause: node_exporter not running / wrong port / firewall. This rule stays inert while no node targets are configured."
+              runbook: docs/alert-runbooks.md#fleettelemetrymissing
 
   # 8) FleetTelemetryMissing guard: with NO node targets configured, the rule
   #    stays inert even though no telemetry exists (no false alarm on fresh
@@ -183,6 +202,7 @@ tests:
             exp_annotations:
               summary: "Demo host demo-node-03 stopped reporting telemetry"
               description: 'Synthetic scenario: demo-node-03 "went offline" (its fixture files stopped being served) while the fixture exporter stayed up. Demonstration of absence detection — the panel gap, not a fake zero.'
+              runbook: docs/alert-runbooks.md#demohosttelemetrymissing
 
   # 10) Demo guard: collector down (up==0) suppresses the missing-telemetry
   #     rule and instead raises DemoCollectorDown.
@@ -205,6 +225,7 @@ tests:
             exp_annotations:
               summary: "Demo fixture collector unreachable"
               description: "Synthetic scenario: the fixture exporter itself is down. Demonstration of collector-health alerting (up == 0)."
+              runbook: docs/alert-runbooks.md#democollectordown
 
   # 11) Endgame guard: after the timeline completes the served file is
   #     retired — node-03 "absent" then, but the
@@ -220,7 +241,7 @@ tests:
       - eval_time: 8m
         alertname: DemoHostTelemetryMissing
         exp_alerts: []
-  # 12) Replay stall signal : heartbeat flat while the fixture
+  # 12) Replay stall signal: heartbeat flat while the fixture
   #     exporter still serves -> DemoReplayStalled fires; a live heartbeat
   #     does not. Endgame retirement deletes the heartbeat, making the
   #     fleet_up guard inert (covered by test 11's conjunct logic).
@@ -240,6 +261,7 @@ tests:
             exp_annotations:
               summary: "Demo fixture replay appears stalled"
               description: "The replay heartbeat has not advanced for 5 minutes while the fixture exporter is still serving (up == 1). A frozen textfile makes rate() read flat counters as ~100% utilization; this rule turns replay death into a first-class signal . After normal timeline retirement the heartbeat is retired too, and the fleet_up guard keeps this rule inert."
+              runbook: docs/alert-runbooks.md#demoreplaystalled
   - interval: 1m
     input_series:
       - series: 'obs01_fixture_fleet_up'
@@ -249,4 +271,21 @@ tests:
     alert_rule_test:
       - eval_time: 12m
         alertname: DemoReplayStalled
+        exp_alerts: []
+
+  # 13) TRANSIENT single-sample memory dip does NOT fire (scenario S5 unit
+  #     negative): baseline 14% available, ONE sample dips to 7%, baseline
+  #     resumes. The 5m persistence window never completes, so
+  #     HostLowMemoryAvailable stays silent — a spike is not a sustained
+  #     condition (contrast: scenario S5's live proof uses the fixture's
+  #     sustained <10% window, cycles 48-77).
+  - interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{host="h3"}'
+        values: '8589934592x30'
+      - series: 'node_memory_MemAvailable_bytes{host="h3"}'
+        values: '1200000000 1200000000 1200000000 600000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000 1200000000'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostLowMemoryAvailable
         exp_alerts: []

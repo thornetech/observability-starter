@@ -1,0 +1,42 @@
+# observability-starter — Blackbox Exporter module configuration.
+#
+# Validated in scripts/check with the pinned image:
+#   docker run --rm -v ./config/blackbox:/cfg:ro \
+#     --entrypoint /bin/blackbox_exporter prom/blackbox-exporter:v0.30.0 \
+#     --config.file=/cfg/blackbox.yml --config.check
+# The compose stack bind-mounts THIS file read-only at the image's default
+# path /etc/blackbox_exporter/config.yml (compose.yaml, blackbox-exporter).
+#
+# Probing discipline: this exporter only ever contacts targets YOU declare
+# (file_sd target files / static configs in your Prometheus scrape jobs).
+# The repo ships no active external targets — the example target file is
+# inert (`.example` suffix) and uses RFC 5737 documentation addresses.
+# Demo mode probes a container-network-only synthetic target; there is no
+# external network egress anywhere in this stack.
+
+modules:
+  # HTTP(S) availability probe. Default success criterion: any 2xx status.
+  # - IPv4 preferred (deterministic dual-stack behaviour on SMB hosts).
+  # - Bounded 10 s timeout: a hung endpoint fails within two scrape
+  #   intervals instead of stalling the prober.
+  # - TLS: probing an https:// URL automatically validates the chain and
+  #   exports probe_ssl_earliest_cert_expiry (and friends), which powers
+  #   the TlsCertificateExpiring* alert rules. Verification is ON by
+  #   default; do not disable it except for a deliberate, documented
+  #   self-signed lab endpoint (see docs/configuration.md).
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      # valid_status_codes omitted on purpose: empty = default 2xx range.
+      # Add e.g. [200, 204, 301, 302] only if your contract requires it.
+      follow_redirects: true
+      fail_if_body_not_matches_regexp: []
+
+  # Layer-4 reachability probe for databases, message brokers, or any
+  # TCP service that is not HTTP. Bounded 5 s timeout.
+  tcp_connect:
+    prober: tcp
+    timeout: 5s

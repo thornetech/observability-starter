@@ -1,8 +1,17 @@
 {
+  "backup_story": {
+    "job": "demo-backup",
+    "restore_stale_age_seconds": 691200,
+    "restore_test_cycle": 64,
+    "success_age_seconds_at_anchor": 300,
+    "ts_anchor_epoch": 1760000000
+  },
   "cycles": 96,
   "default_replay_interval_seconds": 15,
   "expected_live_firings": {
+    "BackupRestoreVerificationStale": "pending ~1, firing ~41, resolves ~64",
     "DemoHostTelemetryMissing": "pending ~56, firing ~64, resolves ~72",
+    "HostFilesystemPredictedExhaustion": "pending ~25, firing ~65, resolves ~90",
     "HostFilesystemSpaceLow": "pending ~45, firing ~85, resolves ~90",
     "HostHighCpuUtilization": "pending ~54, firing ~74, resolves ~87",
     "HostHighCpuUtilizationCritical": "pending ~68, firing ~76, resolves ~82",

@@ -885,6 +885,133 @@
       "type": "timeseries"
     },
     {
+      "description": "Per-mount projection of available bytes 7 days out (6h trend). Negative = projected exhaustion; matches HostFilesystemPredictedExhaustion's guard set (>70% usage, >=12 samples). No data on young stacks or short windows — inert rather than noisy.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "#FA6436",
+            "mode": "fixed"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#F2495C",
+                "value": null
+              },
+              {
+                "color": "#73BF69",
+                "value": 0.0
+              }
+            ]
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 29
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "predict_linear(node_filesystem_avail_bytes{host=~\"$host\", fstype!~\"tmpfs|overlay|squashfs\"}[6h], 7 * 86400)",
+          "instant": false,
+          "legendFormat": "{{host}} {{mountpoint}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "7-day free-space projection",
+      "type": "timeseries"
+    },
+    {
+      "description": "Raw available bytes per mount for the selection — the series the projection panel and the capacity alert rules consume.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "#FA6436",
+            "mode": "fixed"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "obs01-prom"
+          },
+          "editorMode": "code",
+          "expr": "node_filesystem_avail_bytes{host=~\"$host\", fstype!~\"tmpfs|overlay|squashfs\"}",
+          "instant": false,
+          "legendFormat": "{{host}} {{mountpoint}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Available bytes by mount",
+      "type": "timeseries"
+    },
+    {
       "description": "Network receive/transmit bits per second for the selection.",
       "fieldConfig": {
         "defaults": {
@@ -910,9 +1037,9 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 37
       },
-      "id": 15,
+      "id": 17,
       "options": {
         "legend": {
           "displayMode": "list",
@@ -980,9 +1107,9 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 37
       },
-      "id": 16,
+      "id": 18,
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1017,9 +1144,9 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 45
       },
-      "id": 17,
+      "id": 19,
       "options": {
         "code": {
           "language": "markdown",

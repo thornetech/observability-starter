@@ -96,7 +96,7 @@ try:
     print(len({t['labels'].get('job') for t in d['data']['activeTargets'] if t['health']=='up'}))
 except Exception:
     print(0)")"
-  [ "$NJOBS" -ge 2 ] && break
+  [ "$NJOBS" -ge 4 ] && break
   sleep 2
 done
 # bounded readiness for the telemetry the suite actually needs:
@@ -114,20 +114,31 @@ done
 
 echo "== 1. scrape targets =="
 T="$(curl -sf "$PROM/api/v1/targets")"
-for job in prometheus fixture-fleet; do
+for job in prometheus alertmanager fixture-fleet blackbox-http; do
   H="$(printf '%s' "$T" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 print(next((t['health'] for t in d['data']['activeTargets'] if t['labels'].get('job')=='$job'), 'absent'))")"
   [ "$H" = "up" ] && ok "target job=$job is up" || bad "target job=$job health=$H"
 done
-# isolation assertions: the demo config must expose ONLY the
-# synthetic fleet target; the real-host job must not exist in demo mode.
+# isolation + identity assertions: the demo config exposes exactly the
+# synthetic fleet, the stack's own alertmanager, and the container-network
+# probe target — and the real-host job must not exist in demo mode.
 INST="$(printf '%s' "$T" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
 print(next((t['labels'].get('instance') for t in d['data']['activeTargets'] if t['labels'].get('job')=='fixture-fleet'), 'absent'))")"
 [ "$INST" = "fixture-exporter:9100" ] && ok "fixture-fleet target identity is fixture-exporter:9100" || bad "fixture-fleet target instance = $INST"
+AMINST="$(printf '%s' "$T" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print(next((t['labels'].get('instance') for t in d['data']['activeTargets'] if t['labels'].get('job')=='alertmanager'), 'absent'))")"
+[ "$AMINST" = "alertmanager:9093" ] && ok "alertmanager self-monitoring identity is alertmanager:9093" || bad "alertmanager target instance = $AMINST"
+BBINST="$(printf '%s' "$T" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+print(next((t['labels'].get('instance') for t in d['data']['activeTargets'] if t['labels'].get('job')=='blackbox-http'), 'absent'))")"
+[ "$BBINST" = "http://probe-target:8080/" ] && ok "blackbox-http target identity is the synthetic probe URL (relabeled instance)" || bad "blackbox-http target instance = $BBINST"
 NODEUP="$(pq 'count(up{job="node"})' | python3 -c "import json,sys; r=json.load(sys.stdin)['data']['result']; print(r[0]['value'][1] if r else '0')")"
 [ "$NODEUP" = "0" ] && ok "isolation: no real-host (node) job targets in demo config" || bad "demo config exposes node job targets: $NODEUP"
 
@@ -153,14 +164,15 @@ import json,sys
 d=json.load(sys.stdin)
 want={'obs01-overview':'Observability Starter','obs01-host':'Observability Starter',
       'obs01-health':'Observability Starter','obs01-gpu':'Observability Starter',
+      'obs01-svcbackup':'Observability Starter',
       'obs01-demo-notice':'Observability Starter (Demo)'}
 got={x.get('uid'): x.get('folderTitle') for x in d}
 missing=[u for u in want if u not in got]
 wrongfolder=[u for u in want if u in got and got[u]!=want[u]]
 if missing or wrongfolder:
     print(f'missing={missing} wrong-folder={wrongfolder}'); sys.exit(1)
-print('all 5 dashboards in correct folders')" \
-  && ok "5 dashboards provisioned into correct folders (4 core + demo notice)" || bad "dashboard provisioning incomplete"
+print('all 6 dashboards in correct folders')" \
+  && ok "6 dashboards provisioned into correct folders (5 core + demo notice)" || bad "dashboard provisioning incomplete"
 
 echo "== 4. provisioned-JSON fidelity (repo file == what Grafana serves) =="
 python3 - "$GRAFANA" "$PW" <<'PYEOF'
@@ -347,7 +359,7 @@ else
   docker run -d --rm --name obs01-negprom -p "127.0.0.1:${NEGPORT}:9090" \
     -v obs01-negvol:/prometheus \
     -v "$RUN_DIR/prometheus-config:/etc/prometheus-demo:ro" \
-    prom/prometheus:v3.17.0 \
+    prom/prometheus:v3.13.7 \
     --config.file=/etc/prometheus-demo/prometheus.yml \
     --storage.tsdb.path=/prometheus >/dev/null
   for i in $(seq 1 30); do curl -sf "http://127.0.0.1:${NEGPORT}/-/ready" >/dev/null && break; sleep 1; done

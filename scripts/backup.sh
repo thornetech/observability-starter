@@ -22,38 +22,63 @@
 #               runtime replay state (disposable).
 #
 # Usage: scripts/backup.sh [--project=NAME] [--out=DIR] [--with-grafana]
-#                          [--allow-hot]
+#                          [--allow-hot] [--metrics-dir=DIR] [--backup-job=NAME]
+#
+# Optional telemetry emission (OFF by default; backward compatible):
+#   --metrics-dir=DIR  atomically write DIR/obs01-backup-<job>.prom with
+#                      obs01_backup_* metrics (node_exporter textfile
+#                      collector dir — docs/backup-restore.md). The job is
+#                      DECLARED (obs01_backup_job_expected=1) on every run;
+#                      last_success advances ONLY on exit 0 (a failed run
+#                      keeps the previous success timestamp, or stays absent
+#                      — zero-vs-absent: success is never fabricated).
+#   --backup-job=NAME  job identity (default: prometheus-data; must match
+#                      [A-Za-z0-9_-]+). Pass the SAME name to restore.sh so
+#                      verified-restore timestamps land on the same job.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-PROJECT=""; OUT="$ROOT/backup"; WITH_GRAFANA=0; ALLOW_HOT=0
+PROJECT=""; OUT="$ROOT/backup"; WITH_GRAFANA=0; ALLOW_HOT=0; METRICS_DIR=""; BACKUP_JOB="prometheus-data"
 for arg in "$@"; do
   case "$arg" in
     --with-grafana) WITH_GRAFANA=1 ;;
     --allow-hot) ALLOW_HOT=1 ;;
+    --metrics-dir=*) METRICS_DIR="${arg#--metrics-dir=}" ;;
+    --backup-job=*)
+      BACKUP_JOB="${arg#--backup-job=}"
+      [[ "$BACKUP_JOB" =~ ^[A-Za-z0-9_-]+$ ]] || {
+        echo "ERROR: --backup-job must match [A-Za-z0-9_-]+ (got '$BACKUP_JOB')" >&2; exit 1; } ;;
     --project=*) PROJECT="${arg#--project=}" ;;
     --out=*) OUT="${arg#--out=}" ;;
-    obs01-*)
+    obs01-*|obs04-*|obs05-*)
       if [ -z "$PROJECT" ]; then PROJECT="$arg"; else
         echo "ERROR: multiple project arguments ('$PROJECT' and '$arg')" >&2; exit 1
       fi ;;
     *)
       echo "ERROR: unrecognized argument '$arg' (expected --project=NAME, --out=DIR," >&2
-      echo "       --with-grafana, --allow-hot, or an obs01-* project name)" >&2
+      echo "       --with-grafana, --allow-hot, --metrics-dir=DIR, --backup-job=NAME," >&2
+      echo "       or an obs01-*/obs04-* project name)" >&2
       exit 1 ;;
   esac
 done
 [ -n "$PROJECT" ] || PROJECT="obs01-demo"
 
 case "$PROJECT" in
-  obs01-*) ;;
-  *) echo "ERROR: refusing project '$PROJECT' — names must start with 'obs01-'" >&2; exit 1 ;;
+  obs01-*|obs04-*|obs05-*) ;;
+  *) echo "ERROR: refusing project '$PROJECT' — names must start with 'obs01-', 'obs04-' or 'obs05-'" >&2; exit 1 ;;
 esac
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$OUT"
+# Destination-availability probe (honest signal: can the output destination
+# actually be written RIGHT NOW? feeds obs01_backup_destination_available).
+DEST_AVAIL=1
+if ! (touch "$OUT/.obs01-dest-probe.$$" 2>/dev/null && rm -f "$OUT/.obs01-dest-probe.$$"); then
+  DEST_AVAIL=0
+  echo "WARN: backup destination $OUT is NOT writable — the run will likely fail" >&2
+fi
 
 container_running() { # $1 = container name
   [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || echo missing)" = "true" ]
@@ -80,7 +105,7 @@ backup_volume() { # $1 volume, $2 tarball base name, $3 consistency label
   # tar via the already-pinned grafana image (has GNU tar; no extra image pull)
   # --user 0:0: the grafana image's default user cannot write host bind mounts
   docker run --rm --user 0:0 -v "$vol:/data:ro" -v "$OUT:/backup" --entrypoint tar \
-    grafana/grafana-oss:13.0.2 -czf "/backup/${name}-${STAMP}.tar.gz" -C /data .
+    grafana/grafana:13.4.0 -czf "/backup/${name}-${STAMP}.tar.gz" -C /data .
   # content validation: must look like Prometheus TSDB data, not an empty dir
   local markers
   markers="$(tar -tzf "$archive" 2>/dev/null | grep -cE '(^|/)(lock|wal/|chunks_head/|db/)' || true)"
@@ -93,11 +118,44 @@ backup_volume() { # $1 volume, $2 tarball base name, $3 consistency label
   echo "wrote $archive ($(du -h "$archive" | cut -f1)) + sha256 [consistency: $label]"
 }
 
+emit_metrics() { # $1 = backup attempt exit code, $2 = destination availability
+  [ -n "$METRICS_DIR" ] || return 0
+  if ! mkdir -p "$METRICS_DIR" 2>/dev/null || [ ! -w "$METRICS_DIR" ]; then
+    echo "WARN: --metrics-dir=$METRICS_DIR is not writable — telemetry NOT emitted" >&2
+    return 0
+  fi
+  local f="$METRICS_DIR/obs01-backup-${BACKUP_JOB}.prom"
+  # read-modify-write: the success timestamp advances ONLY on exit 0; a
+  # failed run preserves the previous success (or stays ABSENT — success is
+  # never fabricated, zero-vs-absent discipline of the backup rules).
+  local prev=""
+  if [ -f "$f" ]; then
+    prev="$(awk '$1 ~ /^obs01_backup_last_success_timestamp_seconds\{/ {print $2}' "$f" | tail -n1)"
+  fi
+  local now; now="$(date +%s)"
+  local tmp="$METRICS_DIR/.obs01-backup-${BACKUP_JOB}.prom.tmp.$$"
+  {
+    printf 'obs01_backup_job_expected{backup_job="%s"} 1\n' "$BACKUP_JOB"
+    printf 'obs01_backup_last_exit_code{backup_job="%s"} %s\n' "$BACKUP_JOB" "$1"
+    if [ "$1" -eq 0 ]; then
+      printf 'obs01_backup_last_success_timestamp_seconds{backup_job="%s"} %s\n' "$BACKUP_JOB" "$now"
+    elif [ -n "$prev" ]; then
+      printf 'obs01_backup_last_success_timestamp_seconds{backup_job="%s"} %s\n' "$BACKUP_JOB" "$prev"
+    fi
+    printf 'obs01_backup_destination_available{backup_job="%s"} %s\n' "$BACKUP_JOB" "$2"
+  } > "$tmp"
+  mv -f "$tmp" "$f"
+  echo "emitted backup telemetry: $f (exit_code=$1 dest_available=$2)"
+}
+
+rc=0
 backup_volume "${PROJECT}_prometheus-data" "prometheus-data" \
-  "$([ "$ALLOW_HOT" = "1" ] && echo best-effort-hot || echo cold)"
+  "$([ "$ALLOW_HOT" = "1" ] && echo best-effort-hot || echo cold)" || rc=1
 if [ "$WITH_GRAFANA" = "1" ]; then
   container_running "${PROJECT}-grafana-1" && \
     echo "NOTE: grafana archived while running (app state; best-effort)."
-  backup_volume "${PROJECT}_grafana-data" "grafana-data" "cold-or-best-effort"
+  backup_volume "${PROJECT}_grafana-data" "grafana-data" "cold-or-best-effort" || rc=1
 fi
+emit_metrics "$rc" "$DEST_AVAIL"
+[ "$rc" -eq 0 ] || exit 1
 echo "restore with: scripts/restore.sh <target-project-name=obs01-br> $OUT/prometheus-data-${STAMP}.tar.gz [demo|real]"

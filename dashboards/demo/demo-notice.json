@@ -11,9 +11,9 @@
   "liveNow": false,
   "panels": [
     {
-      "description": "# ⚠ DEMONSTRATION MODE — ALL TELEMETRY IS SYNTHETIC\n\nEvery number on every dashboard in this deployment comes from `fixtures/timeline/` — a **pre-generated, deterministic, fictional** scenario (`demo-node-01/02/03`, `demo-gpu-01` with fictional 24 GiB GPUs). **No real host, GPU, container, or network is being monitored.** Do not interpret any value as a measurement.\n\nThe scenario runs NORMAL → DEGRADED → ALERTING → RECOVERING → NORMAL over ~24 minutes (96 cycles × 15 s), including a simulated host going offline (demo-node-03, cycles 56–71). Alerts you see firing are **real Prometheus rule evaluations over synthetic input**.\n\n- Scenario + expectations: `fixtures/README.md`\n- Stop everything: `scripts/demo-down.sh`\n- Real monitoring mode: `docs/deployment.md` (this notice dashboard is not loaded in real mode)",
+      "description": "# ⚠ DEMONSTRATION MODE — ALL TELEMETRY IS SYNTHETIC\n\nEvery number on every dashboard in this deployment comes from `fixtures/timeline/` — a **pre-generated, deterministic, fictional** scenario (`demo-node-01/02/03`, `demo-gpu-01` with fictional 24 GiB GPUs). **No real host, GPU, container, or network is being monitored.** Do not interpret any value as a measurement.\n\nThe scenario runs NORMAL → DEGRADED → ALERTING → RECOVERING → NORMAL over ~24 minutes (96 cycles × 15 s), including a simulated host going offline (demo-node-03, cycles 56–71). Alerts you see firing are **real Prometheus rule evaluations over synthetic input**.\n\nThe synthetic backup pipeline runs a parallel arc: the job stays healthy (exit 0, fresh success, destination available) while the last VERIFIED restore test is 8 days stale — BackupRestoreVerificationStale fires ~cycle 41 and resolves at cycle 64 when the synthetic restore test lands. The demo-node-01 `/data` drain also trips the capacity-projection rule (~cycle 65; resolves at the cycle-90 cleanup). Watch the *Service & Backup Health* dashboard.\n\n- Scenario + expectations: `fixtures/README.md`\n- Stop everything: `scripts/demo-down.sh`\n- Real monitoring mode: `docs/deployment.md` (this notice dashboard is not loaded in real mode)",
       "gridPos": {
-        "h": 8,
+        "h": 12,
         "w": 24,
         "x": 0,
         "y": 0
@@ -25,7 +25,7 @@
           "showLineNumbers": false,
           "useDynamicEditor": false
         },
-        "content": "# ⚠ DEMONSTRATION MODE — ALL TELEMETRY IS SYNTHETIC\n\nEvery number on every dashboard in this deployment comes from `fixtures/timeline/` — a **pre-generated, deterministic, fictional** scenario (`demo-node-01/02/03`, `demo-gpu-01` with fictional 24 GiB GPUs). **No real host, GPU, container, or network is being monitored.** Do not interpret any value as a measurement.\n\nThe scenario runs NORMAL → DEGRADED → ALERTING → RECOVERING → NORMAL over ~24 minutes (96 cycles × 15 s), including a simulated host going offline (demo-node-03, cycles 56–71). Alerts you see firing are **real Prometheus rule evaluations over synthetic input**.\n\n- Scenario + expectations: `fixtures/README.md`\n- Stop everything: `scripts/demo-down.sh`\n- Real monitoring mode: `docs/deployment.md` (this notice dashboard is not loaded in real mode)",
+        "content": "# ⚠ DEMONSTRATION MODE — ALL TELEMETRY IS SYNTHETIC\n\nEvery number on every dashboard in this deployment comes from `fixtures/timeline/` — a **pre-generated, deterministic, fictional** scenario (`demo-node-01/02/03`, `demo-gpu-01` with fictional 24 GiB GPUs). **No real host, GPU, container, or network is being monitored.** Do not interpret any value as a measurement.\n\nThe scenario runs NORMAL → DEGRADED → ALERTING → RECOVERING → NORMAL over ~24 minutes (96 cycles × 15 s), including a simulated host going offline (demo-node-03, cycles 56–71). Alerts you see firing are **real Prometheus rule evaluations over synthetic input**.\n\nThe synthetic backup pipeline runs a parallel arc: the job stays healthy (exit 0, fresh success, destination available) while the last VERIFIED restore test is 8 days stale — BackupRestoreVerificationStale fires ~cycle 41 and resolves at cycle 64 when the synthetic restore test lands. The demo-node-01 `/data` drain also trips the capacity-projection rule (~cycle 65; resolves at the cycle-90 cleanup). Watch the *Service & Backup Health* dashboard.\n\n- Scenario + expectations: `fixtures/README.md`\n- Stop everything: `scripts/demo-down.sh`\n- Real monitoring mode: `docs/deployment.md` (this notice dashboard is not loaded in real mode)",
         "mode": "markdown"
       },
       "title": "DEMO NOTICE",
@@ -79,7 +79,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 8
+        "y": 12
       },
       "id": 2,
       "options": {
@@ -148,7 +148,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 8
+        "y": 12
       },
       "id": 3,
       "options": {
@@ -206,7 +206,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 8
+        "y": 12
       },
       "id": 4,
       "options": {
@@ -260,7 +260,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 8
+        "y": 12
       },
       "id": 5,
       "options": {
@@ -319,7 +319,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 12
+        "y": 16
       },
       "id": 6,
       "options": {
@@ -394,7 +394,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 12
+        "y": 16
       },
       "id": 7,
       "options": {
@@ -477,7 +477,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 24
       },
       "id": 8,
       "options": {
@@ -509,12 +509,12 @@
       "type": "timeseries"
     },
     {
-      "description": "| Phase | Cycles | What users should observe |\n|---|---|---|\n| **NORMAL** | 0–23 | all three hosts reporting; moderate CPU/GPU; no alerts firing |\n| **DEGRADED** | 24–47 | demo-node-01 CPU ramps 55→92%; node-02 load rises; GPU demand spikes; node-01 /data consumption climbs; warnings begin |\n| **ALERTING** | 48–80 | node-01 CPU plateau ≥97.5% (critical CPU fires); available memory <10%; node-02 network spike (~12×) + IO-heavy; **demo-node-03 offline cycles 56–71** — its panels GAP (absence, never zeros) |\n| **RECOVERING** | 81–89 | CPU/memory/traffic normalize; node-03 telemetry resumes cycle 72; alerts resolve after their `for:` windows |\n| **NORMAL (complete)** | 90–95 | steady state; `obs01_demo_timeline_complete` = 1 on the final cycle |\n\nAll values synthetic; alerts are real rule evaluations over synthetic input. Rendered evidence: `assets/screenshots/`.",
+      "description": "| Phase | Cycles | What users should observe |\n|---|---|---|\n| **NORMAL** | 0–23 | all three hosts reporting; moderate CPU/GPU; no alerts firing |\n| **DEGRADED** | 24–47 | demo-node-01 CPU ramps 55→92%; node-02 load rises; GPU demand spikes; node-01 /data consumption climbs; warnings begin |\n| **ALERTING** | 48–80 | node-01 CPU plateau ≥97.5% (critical CPU fires); available memory <10%; node-02 network spike (~12×) + IO-heavy; **demo-node-03 offline cycles 56–71** — its panels GAP (absence, never zeros) |\n| **RECOVERING** | 81–89 | CPU/memory/traffic normalize; node-03 telemetry resumes cycle 72; alerts resolve after their `for:` windows |\n| **NORMAL (complete)** | 90–95 | steady state; `obs01_demo_timeline_complete` = 1 on the final cycle |\n\nAll values synthetic; alerts are real rule evaluations over synthetic input. Parallel backup arc: restore-verification staleness fires ~41, resolves ~64; /data capacity projection fires ~65, resolves ~90. Rendered evidence: `assets/screenshots/`.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 20
+        "y": 24
       },
       "id": 9,
       "options": {
@@ -523,7 +523,7 @@
           "showLineNumbers": false,
           "useDynamicEditor": false
         },
-        "content": "| Phase | Cycles | What users should observe |\n|---|---|---|\n| **NORMAL** | 0–23 | all three hosts reporting; moderate CPU/GPU; no alerts firing |\n| **DEGRADED** | 24–47 | demo-node-01 CPU ramps 55→92%; node-02 load rises; GPU demand spikes; node-01 /data consumption climbs; warnings begin |\n| **ALERTING** | 48–80 | node-01 CPU plateau ≥97.5% (critical CPU fires); available memory <10%; node-02 network spike (~12×) + IO-heavy; **demo-node-03 offline cycles 56–71** — its panels GAP (absence, never zeros) |\n| **RECOVERING** | 81–89 | CPU/memory/traffic normalize; node-03 telemetry resumes cycle 72; alerts resolve after their `for:` windows |\n| **NORMAL (complete)** | 90–95 | steady state; `obs01_demo_timeline_complete` = 1 on the final cycle |\n\nAll values synthetic; alerts are real rule evaluations over synthetic input. Rendered evidence: `assets/screenshots/`.",
+        "content": "| Phase | Cycles | What users should observe |\n|---|---|---|\n| **NORMAL** | 0–23 | all three hosts reporting; moderate CPU/GPU; no alerts firing |\n| **DEGRADED** | 24–47 | demo-node-01 CPU ramps 55→92%; node-02 load rises; GPU demand spikes; node-01 /data consumption climbs; warnings begin |\n| **ALERTING** | 48–80 | node-01 CPU plateau ≥97.5% (critical CPU fires); available memory <10%; node-02 network spike (~12×) + IO-heavy; **demo-node-03 offline cycles 56–71** — its panels GAP (absence, never zeros) |\n| **RECOVERING** | 81–89 | CPU/memory/traffic normalize; node-03 telemetry resumes cycle 72; alerts resolve after their `for:` windows |\n| **NORMAL (complete)** | 90–95 | steady state; `obs01_demo_timeline_complete` = 1 on the final cycle |\n\nAll values synthetic; alerts are real rule evaluations over synthetic input. Parallel backup arc: restore-verification staleness fires ~41, resolves ~64; /data capacity projection fires ~65, resolves ~90. Rendered evidence: `assets/screenshots/`.",
         "mode": "markdown"
       },
       "title": "Incident timeline — what to observe in each phase",

@@ -66,7 +66,7 @@ echo "== N2: alert rule syntax broken =="
 D2="$(fresh_copy n2)"
 printf '\n  - name: broken-group\n    rules:\n      - record: bad:rule\n        expr: "1 +"\n' >> "$D2/config/prometheus/rules/obs01-alerts.yml"
 expect_fail "N2 invalid rule expression detected" "$D2" \
-  "docker run --rm -v \"\$PWD/config/prometheus:/etc/prometheus:ro\" -w /etc/prometheus --entrypoint /bin/promtool prom/prometheus:v3.17.0 check rules /etc/prometheus/rules/obs01-alerts.yml" "error"
+  "docker run --rm -v \"\$PWD/config/prometheus:/etc/prometheus:ro\" -w /etc/prometheus --entrypoint /bin/promtool prom/prometheus:v3.13.7 check rules /etc/prometheus/rules/obs01-alerts.yml" "error"
 
 echo "== N3: fixture counter non-monotonic =="
 D3="$(fresh_copy n3)"
@@ -137,6 +137,60 @@ echo "== N9: empty local blocklist must fail loudly =="
 D9="$(fresh_copy n9)"
 printf '{"patterns": []}\n' > "$D9/scripts/disclosure-audit.local.json"
 expect_fail "N9 empty local blocklist rejected" "$D9" "python3 scripts/disclosure-audit.py" "is EMPTY"
+
+echo "== N10: Alertmanager config YAML broken =="
+D10="$(fresh_copy n10)"
+python3 - "$D10" <<'PY'
+import sys
+p = f"{sys.argv[1]}/config/alertmanager/alertmanager.yml"
+s = open(p).read()
+assert "global:\n" in s, "tamper anchor not found"
+open(p, "w").write(s.replace("global:\n", "global: [\n", 1))
+PY
+expect_fail "N10 malformed Alertmanager YAML detected" "$D10" \
+  "docker run --rm -v \"\$PWD/config/alertmanager:/cfg:ro\" --entrypoint /bin/amtool prom/alertmanager:v0.35.1 check-config /cfg/alertmanager.yml" "yaml|failed to validate"
+
+echo "== N11: route references an undefined receiver =="
+D11="$(fresh_copy n11)"
+python3 - "$D11" <<'PY'
+import sys
+p = f"{sys.argv[1]}/config/alertmanager/alertmanager.yml"
+s = open(p).read()
+old = 'receiver: "null"\n  # Grouping'
+assert old in s, "tamper anchor not found"
+open(p, "w").write(s.replace(old, 'receiver: "ghost"\n  # Grouping', 1))
+PY
+expect_fail "N11 undefined receiver rejected by amtool check-config" "$D11" \
+  "docker run --rm -v \"\$PWD/config/alertmanager:/cfg:ro\" --entrypoint /bin/amtool prom/alertmanager:v0.35.1 check-config /cfg/alertmanager.yml" "undefined receiver"
+
+echo "== N12: Blackbox config module broken =="
+D12="$(fresh_copy n12)"
+python3 - "$D12" <<'PY'
+import sys
+p = f"{sys.argv[1]}/config/blackbox/blackbox.yml"
+s = open(p).read()
+assert "prober: http\n" in s, "tamper anchor not found"
+open(p, "w").write(s.replace("prober: http\n", "prober: smtp\n", 1))
+PY
+expect_fail "N12 invalid blackbox prober detected" "$D12" \
+  "docker run --rm -v \"\$PWD/config/blackbox:/cfg:ro\" --entrypoint /bin/blackbox_exporter prom/blackbox-exporter:v0.30.0 --config.file=/cfg/blackbox.yml --config.check" "not valid|Error loading config"
+
+echo "== N13: alert rule shipped without a runbook entry =="
+D13="$(fresh_copy n13)"
+printf '\n  - name: neg-runbook-group\n    rules:\n      - alert: NegNoRunbook\n        expr: up == 0\n        for: 1m\n        labels:\n          severity: critical\n        annotations:\n          summary: s\n          description: d\n' >> "$D13/config/prometheus/rules/obs01-alerts.yml"
+expect_fail "N13 missing runbook entry rejected by gate" "$D13" "python3 scripts/check-runbooks.py" "missing="
+
+echo "== N14: rule regression — unparseable expression (unknown function) =="
+D14="$(fresh_copy n14)"
+printf '\n  - name: neg-func-group\n    rules:\n      - alert: NegFunc\n        expr: nosuchfunc(node_load1) > 1\n' >> "$D14/config/prometheus/rules/obs01-alerts.yml"
+expect_fail "N14 unknown-function rule rejected by promtool" "$D14" \
+  "docker run --rm -v \"\$PWD/config/prometheus:/etc/prometheus:ro\" -w /etc/prometheus --entrypoint /bin/promtool prom/prometheus:v3.13.7 check rules /etc/prometheus/rules/obs01-alerts.yml" "unknown function|parse error"
+
+echo "== N15: drifted showcase file must be caught by the determinism gate =="
+D15="$(fresh_copy n15)"
+printf '\n<!-- drifted by negative control -->\n' >> "$D15/showcase/index.html"
+expect_fail "N15 drifted showcase rejected by build-showcase --check" "$D15" \
+  "python3 scripts/build-showcase.py --check" "drift"
 
 echo
 echo "============================================"

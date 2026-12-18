@@ -3,7 +3,17 @@
 # the stack against it. Never overwrites an existing project volume.
 #
 # Usage: scripts/restore.sh <target-project=obs01-br> <tarball> [demo|real]
-#                            [--allow-missing-checksum]
+#                            [--allow-missing-checksum] [--metrics-dir=DIR]
+#                            [--backup-job=NAME]
+#
+# Optional telemetry stamp (OFF by default): --metrics-dir=DIR atomically
+# writes DIR/obs01-restore-<job>.prom with a fresh
+# obs01_backup_last_verified_restore_timestamp_seconds AFTER the full
+# restore pipeline succeeded (checksum, content validation, ownership,
+# stack start). A failed or aborted restore NEVER advances the timestamp —
+# that is the point of the metric (docs/alert-runbooks.md has the runbook).
+# --backup-job=NAME must match the job name used by backup.sh (default:
+# prometheus-data; pattern [A-Za-z0-9_-]+).
 #
 # What this does:
 #   1. refuses a target project name that already has volumes (no overwrites)
@@ -23,18 +33,25 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # load .env for compose interpolation (shell environment overrides win)
-OV_PW="${GRAFANA_ADMIN_PASSWORD:-}"; OV_GP="${GRAFANA_PORT:-}"; OV_PP="${PROM_PORT:-}"; OV_FP="${FIXTURE_PORT:-}"
+OV_PW="${GRAFANA_ADMIN_PASSWORD:-}"; OV_GP="${GRAFANA_PORT:-}"; OV_PP="${PROM_PORT:-}"; OV_FP="${FIXTURE_PORT:-}"; OV_AM="${ALERTMANAGER_PORT:-}"; OV_BB="${BLACKBOX_PORT:-}"
 if [ -f .env ]; then set -a; . ./.env; set +a; fi
 if [ -n "$OV_PW" ]; then GRAFANA_ADMIN_PASSWORD="$OV_PW"; export GRAFANA_ADMIN_PASSWORD; fi
 if [ -n "$OV_GP" ]; then GRAFANA_PORT="$OV_GP"; export GRAFANA_PORT; fi
 if [ -n "$OV_PP" ]; then PROM_PORT="$OV_PP"; export PROM_PORT; fi
 if [ -n "$OV_FP" ]; then FIXTURE_PORT="$OV_FP"; export FIXTURE_PORT; fi
+if [ -n "$OV_AM" ]; then ALERTMANAGER_PORT="$OV_AM"; export ALERTMANAGER_PORT; fi
+if [ -n "$OV_BB" ]; then BLACKBOX_PORT="$OV_BB"; export BLACKBOX_PORT; fi
 
-PROJECT=""; TARBALL=""; MODE="demo"; ALLOW_MISSING=0
+PROJECT=""; TARBALL=""; MODE="demo"; ALLOW_MISSING=0; METRICS_DIR=""; BACKUP_JOB="prometheus-data"
 for arg in "$@"; do
   case "$arg" in
     --allow-missing-checksum) ALLOW_MISSING=1 ;;
-    obs01-*) [ -z "$PROJECT" ] && PROJECT="$arg" || { echo "ERROR: multiple projects" >&2; exit 1; } ;;
+    --metrics-dir=*) METRICS_DIR="${arg#--metrics-dir=}" ;;
+    --backup-job=*)
+      BACKUP_JOB="${arg#--backup-job=}"
+      [[ "$BACKUP_JOB" =~ ^[A-Za-z0-9_-]+$ ]] || {
+        echo "ERROR: --backup-job must match [A-Za-z0-9_-]+ (got '$BACKUP_JOB')" >&2; exit 1; } ;;
+    obs01-*|obs04-*|obs05-*) [ -z "$PROJECT" ] && PROJECT="$arg" || { echo "ERROR: multiple projects" >&2; exit 1; } ;;
     demo|real) MODE="$arg" ;;
     *) if [ -z "$TARBALL" ]; then TARBALL="$arg"; else echo "ERROR: unrecognized argument '$arg'" >&2; exit 1; fi ;;
   esac
@@ -42,8 +59,8 @@ done
 PROJECT="${PROJECT:-obs01-br}"
 
 case "$PROJECT" in
-  obs01-*) ;;
-  *) echo "ERROR: target project must start with 'obs01-' (got '$PROJECT')" >&2; exit 1 ;;
+  obs01-*|obs04-*|obs05-*) ;;
+  *) echo "ERROR: target project must start with 'obs01-', 'obs04-' or 'obs05-' (got '$PROJECT')" >&2; exit 1 ;;
 esac
 [ -n "$TARBALL" ] && [ -f "$TARBALL" ] || { echo "ERROR: tarball not found: $TARBALL" >&2; exit 1; }
 
@@ -56,13 +73,14 @@ fi
 # surface as a compose error AFTER extraction, leaving a populated volume
 # behind. Demo mode also publishes FIXTURE_PORT (same collision class as
 # demo-up), so it is checked too.
-PORTS_TO_CHECK="$PROM_PORT $GRAFANA_PORT"
+PORTS_TO_CHECK="$PROM_PORT $GRAFANA_PORT ${ALERTMANAGER_PORT:-9093} ${BLACKBOX_PORT:-9115}"
 [ "$MODE" = "demo" ] && PORTS_TO_CHECK="$PORTS_TO_CHECK ${FIXTURE_PORT:-9100}"
 for p in $PORTS_TO_CHECK; do
   if ss -tln "sport = :$p" 2>/dev/null | grep -q LISTEN; then
     echo "ERROR: port $p already in use — restore aborted BEFORE any volume" >&2
     echo "       was created. Re-run with overrides, e.g. PROM_PORT=13091" >&2
     echo "       GRAFANA_PORT=13000 FIXTURE_PORT=13910" >&2
+    echo "       ALERTMANAGER_PORT=13094 BLACKBOX_PORT=13095" >&2
     exit 1
   fi
 done
@@ -120,14 +138,14 @@ fi
 
 docker volume create "$VOL" >/dev/null
 if ! docker run --rm --user 0:0 -v "$VOL:/data" -v "$(cd "$(dirname "$TARBALL")" && pwd):/backup:ro" --entrypoint tar \
-  grafana/grafana-oss:13.0.2 -xzf "/backup/$(basename "$TARBALL")" -C /data; then
+  grafana/grafana:13.4.0 -xzf "/backup/$(basename "$TARBALL")" -C /data; then
   echo "ERROR: extraction failed — aborting and removing the partial volume" >&2
   docker volume rm "$VOL" >/dev/null
   exit 1
 fi
 
 # content validation: extracted tree must contain Prometheus TSDB markers
-MARKERS="$(docker run --rm -v "$VOL:/data" --entrypoint sh grafana/grafana-oss:13.0.2 \
+MARKERS="$(docker run --rm -v "$VOL:/data" --entrypoint sh grafana/grafana:13.4.0 \
   -c 'ls /data | grep -cE "^(lock|wal|chunks_head|db)$" || true')"
 if [ "${MARKERS:-0}" -lt 1 ]; then
   echo "ERROR: extracted content has no Prometheus TSDB markers — invalid backup contents." >&2
@@ -136,8 +154,12 @@ if [ "${MARKERS:-0}" -lt 1 ]; then
 fi
 
 # ownership: the official Prometheus image runs as nobody (query the uid, don't guess)
-PROM_UID="$(docker run --rm --entrypoint id prom/prometheus:v3.17.0 2>/dev/null | grep -oE 'uid=[0-9]+' | cut -d= -f2 || echo 65534)"
-docker run --rm -v "$VOL:/data" --entrypoint chown prom/prometheus:v3.17.0 -R "${PROM_UID}:${PROM_UID}" /data
+PROM_UID="$(docker run --rm --entrypoint id prom/prometheus:v3.13.7 2>/dev/null | grep -oE 'uid=[0-9]+' | cut -d= -f2 || echo 65534)"
+# --user 0:0: the prom image's default user (nobody) cannot chown; the
+# container only needs chown, then exits. Without this the ownership step
+# fails with EPERM and the restored stack's Prometheus (uid nobody) cannot
+# write /prometheus.
+docker run --rm --user 0:0 -v "$VOL:/data" --entrypoint chown prom/prometheus:v3.13.7 -R "${PROM_UID}:${PROM_UID}" /data
 echo "ownership fixed for uid $PROM_UID"
 
 if [ "$MODE" = "demo" ]; then
@@ -159,6 +181,23 @@ else
     docker compose -f compose.yaml -p "$PROJECT" down >/dev/null 2>&1
     docker volume rm "$VOL" >/dev/null 2>&1
     exit 1
+  fi
+fi
+
+# Optional verified-restore telemetry stamp (off by default). Written ONLY
+# after the full restore pipeline succeeded above — never on the failure
+# paths (they exit before this point). Atomic temp+mv, same directory, so
+# node_exporter's textfile collector never sees a partial file.
+if [ -n "$METRICS_DIR" ]; then
+  if mkdir -p "$METRICS_DIR" 2>/dev/null && [ -w "$METRICS_DIR" ]; then
+    RESTORE_FILE="$METRICS_DIR/obs01-restore-${BACKUP_JOB}.prom"
+    RESTORE_TMP="$RESTORE_FILE.tmp.$$"
+    printf 'obs01_backup_last_verified_restore_timestamp_seconds{backup_job="%s"} %s\n' \
+      "$BACKUP_JOB" "$(date +%s)" > "$RESTORE_TMP"
+    mv -f "$RESTORE_TMP" "$RESTORE_FILE"
+    echo "emitted verified-restore telemetry: $RESTORE_FILE"
+  else
+    echo "WARN: --metrics-dir=$METRICS_DIR is not writable — telemetry NOT emitted" >&2
   fi
 fi
 

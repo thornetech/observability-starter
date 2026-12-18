@@ -21,6 +21,13 @@
 # so a dead replay becomes a first-class alert (DemoReplayStalled) instead of
 # a frozen textfile discovered via logs.
 #
+# Backup-age rebase : committed fixture timestamps are baked against the
+# manifest's fixed anchor epoch (deterministic files); at serve time their
+# AGES (anchor - baked) are re-expressed against the wall clock so the
+# age-based backup rules (BackupStale, BackupRestoreVerificationStale,
+# BackupTelemetryMissing) tell their story at ANY replay time. A timeline
+# without an anchor passes through unchanged.
+#
 # Process hygiene :
 #   - sleep runs in the background and is `wait`ed on, so SIGTERM/SIGINT are
 #     handled immediately instead of after the foreground sleep returns;
@@ -50,6 +57,13 @@ if [ -f "$MANIFEST" ]; then
     echo "       Use OBS01_REPLAY_FORCE_PACING=1 only for deliberate experiments." >&2
     exit 1
   fi
+fi
+
+# Backup-age rebase source: the manifest's fixed anchor epoch (empty for
+# timelines generated before the backup story existed -> passthrough).
+BACKUP_ANCHOR=""
+if [ -f "$MANIFEST" ]; then
+  BACKUP_ANCHOR="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('backup_story',{}).get('ts_anchor_epoch',''))" "$MANIFEST" 2>/dev/null || echo "")"
 fi
 
 LOOP=0
@@ -88,7 +102,20 @@ while :; do
     rm -f "$TEXTFILE/obs01-fleet.prom" "$TEXTFILE/obs01-heartbeat.prom"
     exit 0
   fi
-  cp "$src" "$TMPFILE"
+  if [ -n "$BACKUP_ANCHOR" ]; then
+    NOW="$(date +%s)"
+    # awk rewrites ONLY the two *_timestamp_seconds exposition lines;
+    # sprintf %d keeps epoch integers exact (awk's default CONVFMT would
+    # print 1.76e+09). Everything else passes through byte-identical.
+    awk -v now="$NOW" -v anchor="$BACKUP_ANCHOR" '
+      $1 ~ /^obs01_backup_last_(success|verified_restore)_timestamp_seconds\{/ {
+        $2 = sprintf("%d", now - (anchor - $2)); print; next
+      }
+      { print }
+    ' "$src" > "$TMPFILE"
+  else
+    cp "$src" "$TMPFILE"
+  fi
   mv -f "$TMPFILE" "$TEXTFILE/obs01-fleet.prom"
   # per-cycle heartbeat 
   echo "obs01_replay_heartbeat_total $cycle" > "$TEXTFILE/obs01-heartbeat.prom"

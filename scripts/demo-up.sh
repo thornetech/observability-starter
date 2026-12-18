@@ -6,8 +6,9 @@
 #   2. verifies the configured ports are free
 #   3. writes this project's file_sd target file (generated, gitignored)
 #   4. starts compose with the demo overlay under project `obs01-demo`
-#   5. WAITS for Prometheus + Grafana readiness and FAILS LOUDLY if either
-#      never becomes healthy — no silent success
+#   5. WAITS for Prometheus + Grafana + Alertmanager + Blackbox Exporter +
+#      the demo probe target readiness and FAILS LOUDLY if any never
+#      becomes healthy — no silent success
 #   6. starts the paced fixture replay and verifies the process is alive
 #
 # Namespacing: runtime state lives under $OBS01_RUN_DIR
@@ -26,16 +27,21 @@ cd "$ROOT"
 OV_GRAFANA_PORT="${GRAFANA_PORT:-}"; OV_PROM_PORT="${PROM_PORT:-}"
 OV_FIXTURE_PORT="${FIXTURE_PORT:-}"; OV_INTERVAL="${DEMO_REPLAY_INTERVAL:-}"
 OV_PROJECT="${OBS01_PROJECT:-}"; OV_RUN_DIR="${OBS01_RUN_DIR:-}"
+OV_AM_PORT="${ALERTMANAGER_PORT:-}"; OV_BB_PORT="${BLACKBOX_PORT:-}"
 set -a; . ./.env; set +a
 if [ -n "$OV_GRAFANA_PORT" ]; then GRAFANA_PORT="$OV_GRAFANA_PORT"; export GRAFANA_PORT; fi
 if [ -n "$OV_PROM_PORT" ]; then PROM_PORT="$OV_PROM_PORT"; export PROM_PORT; fi
 if [ -n "$OV_FIXTURE_PORT" ]; then FIXTURE_PORT="$OV_FIXTURE_PORT"; export FIXTURE_PORT; fi
 if [ -n "$OV_INTERVAL" ]; then DEMO_REPLAY_INTERVAL="$OV_INTERVAL"; export DEMO_REPLAY_INTERVAL; fi
 if [ -n "$OV_PROJECT" ]; then OBS01_PROJECT="$OV_PROJECT"; export OBS01_PROJECT; fi
+if [ -n "$OV_AM_PORT" ]; then ALERTMANAGER_PORT="$OV_AM_PORT"; export ALERTMANAGER_PORT; fi
+if [ -n "$OV_BB_PORT" ]; then BLACKBOX_PORT="$OV_BB_PORT"; export BLACKBOX_PORT; fi
 
 PROM_PORT="${PROM_PORT:-9090}"
 GRAFANA_PORT="${GRAFANA_PORT:-3000}"
 FIXTURE_PORT="${FIXTURE_PORT:-9100}"
+ALERTMANAGER_PORT="${ALERTMANAGER_PORT:-9093}"
+BLACKBOX_PORT="${BLACKBOX_PORT:-9115}"
 PROJECT="${OBS01_PROJECT:-obs01-demo}"
 
 # namespaced runtime state
@@ -50,7 +56,7 @@ export OBS01_RUN_DIR="$RUN_DIR"
 LEGACY_TARGET="$ROOT/config/prometheus/hosts-demo/obs01-fleet.yml"
 
 # 1. port availability (fail early, never fight another service for a port)
-for p in "$PROM_PORT" "$GRAFANA_PORT" "$FIXTURE_PORT"; do
+for p in "$PROM_PORT" "$GRAFANA_PORT" "$FIXTURE_PORT" "$ALERTMANAGER_PORT" "$BLACKBOX_PORT"; do
   if ss -tln "sport = :$p" 2>/dev/null | grep -q LISTEN; then
     echo "ERROR: port $p is already in use. Change it in .env or via env override." >&2
     exit 1
@@ -118,6 +124,48 @@ echo
 if [ "$graf_ok" != "1" ]; then
   echo "ERROR: Grafana never became healthy. Investigate:" >&2
   echo "  docker compose -f compose.yaml -f compose.demo.yaml -p $PROJECT logs grafana" >&2
+  exit 1
+fi
+echo " ok"
+am_ok=0
+echo -n "waiting for Alertmanager"
+for _ in $(seq 1 30); do
+  if curl -sf "http://127.0.0.1:$ALERTMANAGER_PORT/-/healthy" >/dev/null; then am_ok=1; break; fi
+  sleep 2; echo -n "."
+done
+echo
+if [ "$am_ok" != "1" ]; then
+  echo "ERROR: Alertmanager never became healthy. Investigate:" >&2
+  echo "  docker compose -f compose.yaml -f compose.demo.yaml -p $PROJECT logs alertmanager" >&2
+  exit 1
+fi
+echo " ok"
+bb_ok=0
+echo -n "waiting for Blackbox Exporter"
+for _ in $(seq 1 30); do
+  if curl -sf "http://127.0.0.1:$BLACKBOX_PORT/-/healthy" >/dev/null; then bb_ok=1; break; fi
+  sleep 2; echo -n "."
+done
+echo
+if [ "$bb_ok" != "1" ]; then
+  echo "ERROR: Blackbox Exporter never became healthy. Investigate:" >&2
+  echo "  docker compose -f compose.yaml -f compose.demo.yaml -p $PROJECT logs blackbox-exporter" >&2
+  exit 1
+fi
+echo " ok"
+# The demo probe target publishes NO host port (container-network only), so
+# readiness is checked via the container health status instead of a curl.
+pt_ok=0
+echo -n "waiting for demo probe target"
+for _ in $(seq 1 30); do
+  st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "${PROJECT}-probe-target-1" 2>/dev/null || echo missing)"
+  if [ "$st" = "healthy" ] || [ "$st" = "running" ]; then pt_ok=1; break; fi
+  sleep 2; echo -n "."
+done
+echo
+if [ "$pt_ok" != "1" ]; then
+  echo "ERROR: demo probe target never became healthy. Investigate:" >&2
+  echo "  docker compose -f compose.yaml -f compose.demo.yaml -p $PROJECT logs probe-target" >&2
   exit 1
 fi
 echo " ok"

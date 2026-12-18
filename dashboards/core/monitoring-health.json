@@ -997,6 +997,20 @@
           }
         ]
       },
+      "overrides": [
+        {
+          "matcher": {
+            "id": "byName",
+            "options": "alertname"
+          },
+          "properties": [
+            {
+              "id": "custom.width",
+              "value": 460
+            }
+          ]
+        }
+      ],
       "targets": [
         {
           "datasource": {

@@ -1,11 +1,14 @@
 # CI for observability-starter.
 #
 # Coverage split (deliberate):
-#   fast-gate          every push/PR — CPU-only, no containers:
-#                      quality gate (config, promtool rules+tests, dashboard
-#                      JSON + builder determinism, fixture schema +
-#                      byte-determinism, disclosure audit, links), negative
-#                      defect injection, release-package regression.
+#   fast-gate          every push/PR — no long-running stacks (ephemeral
+#                      validator containers from the pinned images only):
+#                      quality gate (config, promtool rules+tests, amtool
+#                      alertmanager checks, blackbox config check, runbook
+#                      coverage, dashboard JSON + builder determinism,
+#                      fixture schema + byte-determinism, disclosure audit,
+#                      links), negative defect injection, release-package
+#                      regression.
 #   docker-integration push + manual dispatch only (keeps PRs fast):
 #                      real pinned containers against SYNTHETIC fixtures in
 #                      isolated compose projects: integration, backup/restore
@@ -43,7 +46,7 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (node24)
         with:
           python-version: "3.12"
-      - name: Quality gate (config, rules+tests, dashboards, fixtures, disclosure, links)
+      - name: Quality gate (config, rules+tests, alertmanager, blackbox, runbooks, dashboards, fixtures, disclosure, links)
         run: bash scripts/check
       - name: Negative tests (validators must catch injected defects)
         run: bash tests/run-negative.sh
@@ -59,12 +62,15 @@ jobs:
       GRAFANA_PORT: "13001"
       PROM_PORT: "13002"
       FIXTURE_PORT: "13003"
-      # The backup/restore suite defaults its restore Prometheus port to
-      # PROM_PORT+1, which collides with FIXTURE_PORT here (its Grafana
-      # restore port defaults to GRAFANA_PORT+1000); the suite honors
-      # these overrides.
+      ALERTMANAGER_PORT: "13004"
+      BLACKBOX_PORT: "13005"
+      # The backup/restore suite defaults its restore ports to source+1
+      # offsets, which collide with the in-use ports above; the suite honors
+      # these overrides (Grafana restore defaults to GRAFANA_PORT+1000).
       OBS01_RESTORE_PROM_PORT: "13091"
       OBS01_RESTORE_GRAFANA_PORT: "14001"
+      OBS01_RESTORE_ALERTMANAGER_PORT: "13094"
+      OBS01_RESTORE_BLACKBOX_PORT: "13095"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
       - name: Generate local .env (random admin password, mode 600)
